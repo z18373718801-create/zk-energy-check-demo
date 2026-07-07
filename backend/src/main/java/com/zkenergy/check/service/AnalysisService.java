@@ -16,6 +16,10 @@ import java.util.Map;
 
 @Service
 public class AnalysisService {
+    private static final LocalDate DISPLAY_START_DATE = LocalDate.of(2026, 1, 1);
+    private static final String DISPLAY_START_MONTH = "2026-01";
+    private static final LocalDate DISPLAY_END_DATE = LocalDate.of(2026, 6, 25);
+    private static final String DISPLAY_END_MONTH = "2026-06";
     private final JdbcTemplate jdbcTemplate;
 
     public AnalysisService(JdbcTemplate jdbcTemplate) {
@@ -144,33 +148,50 @@ public class AnalysisService {
         return result;
     }
 
+    public List<Map<String, Object>> curve(Map<String, String> filters) {
+        List<Object> args = new ArrayList<>();
+        String granularity = filters.getOrDefault("granularity", "day");
+        String energyType = filters.getOrDefault("energyType", "electricity");
+        if ("hour".equals(granularity)) {
+            String where = energyWhere(filters, args);
+            return jdbcTemplate.queryForList(
+                    "SELECT DATE_FORMAT(data_time, '%Y-%m-%d %H:%i') AS time, SUM(data_value) AS value " +
+                            "FROM energy_data WHERE deleted = 0 " + where + " GROUP BY data_time ORDER BY data_time LIMIT 744",
+                    args.toArray());
+        }
+        String where = dailyWhere(filters, args);
+        String column = "water".equals(energyType) ? "water" : "gas".equals(energyType) ? "gas" : "electricity";
+        if ("energy".equals(energyType) || "comprehensive".equals(energyType)) {
+            return jdbcTemplate.queryForList(
+                    "SELECT DATE_FORMAT(stat_date, '%Y-%m-%d') AS time, SUM(electricity + gas * 10 + water * 0.5) AS value " +
+                            "FROM energy_daily_stat WHERE deleted = 0 " + where + " GROUP BY stat_date ORDER BY stat_date",
+                    args.toArray());
+        }
+        return jdbcTemplate.queryForList(
+                "SELECT DATE_FORMAT(stat_date, '%Y-%m-%d') AS time, SUM(" + column + ") AS value " +
+                        "FROM energy_daily_stat WHERE deleted = 0 " + where + " GROUP BY stat_date ORDER BY stat_date",
+                args.toArray());
+    }
+
     private String monthlyWhere(Map<String, String> filters, List<Object> args) {
         StringBuilder where = new StringBuilder();
         addObjectFilters(where, args, filters);
         String start = filters.get("startDate");
-        String end = filters.get("endDate");
-        if (StringUtils.hasText(start)) {
-            where.append(" AND stat_month >= ?");
-            args.add(start.length() >= 7 ? start.substring(0, 7) : start);
-        }
-        if (StringUtils.hasText(end)) {
-            where.append(" AND stat_month <= ?");
-            args.add(end.length() >= 7 ? end.substring(0, 7) : end);
-        }
+        String end = clippedEndDate(filters);
+        where.append(" AND stat_month >= ?");
+        args.add(StringUtils.hasText(start) ? (start.length() >= 7 ? start.substring(0, 7) : start) : DISPLAY_START_MONTH);
+        where.append(" AND stat_month <= ?");
+        args.add(end.length() >= 7 ? end.substring(0, 7) : DISPLAY_END_MONTH);
         return where.toString();
     }
 
     private String dailyWhere(Map<String, String> filters, List<Object> args) {
         StringBuilder where = new StringBuilder();
         addObjectFilters(where, args, filters);
-        if (StringUtils.hasText(filters.get("startDate"))) {
-            where.append(" AND stat_date >= ?");
-            args.add(filters.get("startDate"));
-        }
-        if (StringUtils.hasText(filters.get("endDate"))) {
-            where.append(" AND stat_date <= ?");
-            args.add(filters.get("endDate"));
-        }
+        where.append(" AND stat_date >= ?");
+        args.add(StringUtils.hasText(filters.get("startDate")) ? filters.get("startDate") : DISPLAY_START_DATE.toString());
+        where.append(" AND stat_date <= ?");
+        args.add(clippedEndDate(filters));
         return where.toString();
     }
 
@@ -181,14 +202,10 @@ public class AnalysisService {
             where.append(" AND energy_type_code = ?");
             args.add(filters.get("energyType"));
         }
-        if (StringUtils.hasText(filters.get("startDate"))) {
-            where.append(" AND data_time >= ?");
-            args.add(filters.get("startDate") + " 00:00:00");
-        }
-        if (StringUtils.hasText(filters.get("endDate"))) {
-            where.append(" AND data_time <= ?");
-            args.add(filters.get("endDate") + " 23:59:59");
-        }
+        where.append(" AND data_time >= ?");
+        args.add((StringUtils.hasText(filters.get("startDate")) ? filters.get("startDate") : DISPLAY_START_DATE.toString()) + " 00:00:00");
+        where.append(" AND data_time <= ?");
+        args.add(clippedEndDate(filters) + " 23:59:59");
         return where.toString();
     }
 
@@ -208,10 +225,7 @@ public class AnalysisService {
     }
 
     private BigDecimal compare(Map<String, String> filters, int monthOffset) {
-        String end = filters.get("endDate");
-        if (!StringUtils.hasText(end)) {
-            return null;
-        }
+        String end = clippedEndDate(filters);
         LocalDate endDate = LocalDate.parse(end.length() >= 10 ? end.substring(0, 10) : end + "-01");
         String currentMonth = endDate.format(DateTimeFormatter.ofPattern("yyyy-MM"));
         String compareMonth = endDate.plusMonths(monthOffset).format(DateTimeFormatter.ofPattern("yyyy-MM"));
@@ -244,8 +258,17 @@ public class AnalysisService {
         if (!StringUtils.hasText(filters.get("enterpriseId"))) {
             return BigDecimal.ZERO;
         }
-        BigDecimal value = queryDecimal("SELECT COALESCE(SUM(output_value), 0) FROM enterprise_production_data WHERE enterprise_id = ? AND deleted = 0", Long.parseLong(filters.get("enterpriseId")));
+        BigDecimal value = queryDecimal("SELECT COALESCE(SUM(output_value), 0) FROM enterprise_production_data WHERE enterprise_id = ? AND deleted = 0 AND stat_month <= ?", Long.parseLong(filters.get("enterpriseId")), DISPLAY_END_MONTH);
         return value.signum() > 0 ? value : queryDecimal("SELECT COALESCE(output_value, 0) FROM enterprise WHERE id = ?", Long.parseLong(filters.get("enterpriseId")));
+    }
+
+    private String clippedEndDate(Map<String, String> filters) {
+        String end = filters.get("endDate");
+        if (!StringUtils.hasText(end)) {
+            return DISPLAY_END_DATE.toString();
+        }
+        LocalDate value = LocalDate.parse(end.length() >= 10 ? end.substring(0, 10) : end + "-01");
+        return value.isAfter(DISPLAY_END_DATE) ? DISPLAY_END_DATE.toString() : value.toString();
     }
 
     private BigDecimal queryDecimal(String sql, Object... args) {

@@ -6,12 +6,12 @@
           <el-icon><Lightning /></el-icon>
         </div>
         <div>
-          <strong>振坤 AI 能效体检系统</strong>
+          <strong>振坤AI能效体检系统</strong>
         </div>
       </div>
       <el-scrollbar>
         <el-menu router :default-active="$route.path" background-color="transparent" text-color="#c9d8ef" active-text-color="#ffffff">
-          <template v-for="route in menuRoutes" :key="route.path">
+          <template v-for="route in visibleMenuRoutes" :key="route.path">
             <el-sub-menu v-if="route.children?.length" :index="route.path">
               <template #title>
                 <el-icon><component :is="route.meta?.icon" /></el-icon>
@@ -60,21 +60,85 @@
           </el-dropdown>
         </div>
       </el-header>
-      <el-main class="main">
-        <router-view />
+      <el-main
+        v-loading="pageBusy"
+        class="main"
+        element-loading-text="页面加载中..."
+        element-loading-background="rgba(245, 248, 252, 0.78)"
+      >
+        <router-view v-slot="{ Component }">
+          <Suspense>
+            <component :is="Component" :key="$route.fullPath" />
+            <template #fallback>
+              <div class="route-fallback">
+                <el-icon class="route-spinner"><Loading /></el-icon>
+                <span>页面加载中...</span>
+              </div>
+            </template>
+          </Suspense>
+        </router-view>
       </el-main>
     </el-container>
   </el-container>
 </template>
 
 <script setup lang="ts">
-import { ArrowDown, Bell, Fold, Lightning, QuestionFilled, Search } from '@element-plus/icons-vue'
-import { useRouter } from 'vue-router'
+import { ArrowDown, Bell, Fold, Lightning, Loading, QuestionFilled, Search } from '@element-plus/icons-vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter, type RouteRecordRaw } from 'vue-router'
 import { menuRoutes } from '@/router'
 import { useUserStore } from '@/stores/user'
 
 const router = useRouter()
+const route = useRoute()
 const user = useUserStore()
+const routeLoading = ref(false)
+const apiPendingCount = ref(0)
+let routeLoadingTimer: number | undefined
+
+const pageBusy = computed(() => routeLoading.value || apiPendingCount.value > 0)
+
+const startRouteLoading = () => {
+  routeLoading.value = true
+  if (routeLoadingTimer) window.clearTimeout(routeLoadingTimer)
+  routeLoadingTimer = window.setTimeout(() => {
+    routeLoading.value = false
+  }, 420)
+}
+
+const handleApiLoading = (event: Event) => {
+  const delta = Number((event as CustomEvent<{ delta?: number }>).detail?.delta || 0)
+  apiPendingCount.value = Math.max(0, apiPendingCount.value + delta)
+}
+
+watch(() => route.fullPath, startRouteLoading)
+
+onMounted(() => {
+  window.addEventListener('zk-api-loading', handleApiLoading)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('zk-api-loading', handleApiLoading)
+  if (routeLoadingTimer) window.clearTimeout(routeLoadingTimer)
+})
+
+const routeFullPath = (parent: RouteRecordRaw, child?: RouteRecordRaw) => {
+  if (!child) return parent.path
+  return `${parent.path}/${String(child.path).replace(/^\//, '')}`
+}
+
+const visibleMenuRoutes = computed(() => {
+  if (user.role === '系统管理员' || !user.menuPaths.length) return menuRoutes
+  return menuRoutes
+    .map((route) => {
+      if (!route.children?.length) {
+        return user.canAccess(route.path) ? route : null
+      }
+      const children = route.children.filter((child) => user.canAccess(routeFullPath(route, child)))
+      return children.length || user.canAccess(route.path) ? { ...route, children } : null
+    })
+    .filter(Boolean) as RouteRecordRaw[]
+})
 
 const logout = () => {
   user.logout()
@@ -180,7 +244,34 @@ const logout = () => {
 }
 
 .main {
+  position: relative;
   padding: 18px 20px;
   background: var(--zk-bg);
+}
+
+.route-fallback {
+  min-height: calc(100vh - 96px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #52657f;
+  font-size: 15px;
+}
+
+.route-spinner {
+  color: #0b64d8;
+  font-size: 24px;
+  animation: route-spin 1s linear infinite;
+}
+
+@keyframes route-spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
 }
 </style>

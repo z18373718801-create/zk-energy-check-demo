@@ -3,40 +3,16 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">项目建议清单</h1>
-        <div class="page-subtitle">将 AI 体检发现的问题转化为可跟进的节能项目线索</div>
+        <div class="page-subtitle">将综合诊断发现的问题转化为可跟进的节能项目线索</div>
       </div>
-      <el-button type="primary">新建转化跟进</el-button>
-    </div>
-
-    <div class="panel panel-body">
-      <div class="filter-bar">
-        <el-input placeholder="项目名称 / 对象名称" clearable />
-        <el-select placeholder="项目类型" clearable>
-          <el-option label="空调运行优化" value="空调运行优化" />
-          <el-option label="水管网漏损治理" value="水管网漏损治理" />
-          <el-option label="中央空调专项诊断" value="中央空调专项诊断" />
-        </el-select>
-        <el-select placeholder="优先级" clearable>
-          <el-option label="高" value="高" />
-          <el-option label="中" value="中" />
-        </el-select>
-        <el-select placeholder="转化状态" clearable>
-          <el-option label="待沟通" value="待沟通" />
-          <el-option label="已踏勘" value="已踏勘" />
-          <el-option label="已立项" value="已立项" />
-        </el-select>
-        <div>
-          <el-button type="primary">查询</el-button>
-          <el-button>重置</el-button>
-        </div>
-      </div>
+      <el-button type="primary" @click="openFollowDialog()">新建转化跟进</el-button>
     </div>
 
     <div class="metric-grid">
-      <MetricCard label="项目建议" :value="rows.length" unit="项" trend="+4" icon="Opportunity" color="#0b64d8" />
-      <MetricCard label="高优先级" :value="highPriorityCount" unit="项" trend="+2" icon="Flag" color="#ef4444" />
-      <MetricCard label="高潜力" :value="highPotentialCount" unit="项" trend="+1" icon="TrendCharts" color="#20b486" />
-      <MetricCard label="已立项" :value="startedCount" unit="项" trend="+1" icon="CircleCheck" color="#7c3aed" />
+      <MetricCard label="项目建议" :value="rows.length" unit="项" trend="实时统计" icon="Opportunity" color="#0b64d8" />
+      <MetricCard label="高优先级" :value="highPriorityCount" unit="项" trend="实时统计" icon="Flag" color="#ef4444" />
+      <MetricCard label="高潜力" :value="highPotentialCount" unit="项" trend="实时统计" icon="TrendCharts" color="#20b486" />
+      <MetricCard label="已立项" :value="startedCount" unit="项" trend="实时统计" icon="CircleCheck" color="#7c3aed" />
     </div>
 
     <div class="two-one-grid">
@@ -52,7 +28,17 @@
 
     <div class="panel panel-body table-card">
       <div class="section-head">
-        <h3 class="panel-title">项目建议明细</h3>
+        <div>
+          <h3 class="panel-title">项目建议明细</h3>
+          <div class="panel-subtitle">共 {{ filteredRows.length }} 条记录</div>
+        </div>
+      </div>
+      <div class="suggestion-filter">
+        <el-input v-model="keyword" placeholder="请输入项目名称、对象名称、项目类型、优先级、状态等关键词" clearable />
+        <div>
+          <el-button type="primary" @click="handleSearch">查询</el-button>
+          <el-button @click="resetSearch">重置</el-button>
+        </div>
       </div>
       <el-table :data="visibleRows" stripe border>
         <el-table-column prop="name" label="项目名称" min-width="260" />
@@ -83,34 +69,90 @@
           <template #default="{ row }"><el-tag :type="row.status === '已立项' ? 'success' : row.status === '已踏勘' ? 'warning' : 'info'">{{ row.status }}</el-tag></template>
         </el-table-column>
         <el-table-column label="操作" fixed="right" width="130">
-          <template #default>
-            <el-button link type="primary">查看</el-button>
-            <el-button link type="primary">跟进</el-button>
+          <template #default="{ row }">
+            <el-button link type="primary" @click="viewDetail(row)">查看</el-button>
+            <el-button link type="primary" @click="openFollowDialog(row)">跟进</el-button>
           </template>
         </el-table-column>
       </el-table>
     </div>
+
+    <el-dialog v-model="followDialogVisible" title="新建转化跟进" width="560px">
+      <el-form label-width="100px">
+        <el-form-item label="项目">
+          <el-select v-model="followForm.projectId" filterable placeholder="请选择项目">
+            <el-option v-for="item in rows" :key="item.id" :label="item.name" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="推进阶段">
+          <el-select v-model="followForm.stage">
+            <el-option label="待沟通" value="待沟通" />
+            <el-option label="已踏勘" value="已踏勘" />
+            <el-option label="已立项" value="已立项" />
+            <el-option label="已转化" value="已转化" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="跟进内容"><el-input v-model="followForm.content" type="textarea" :rows="3" /></el-form-item>
+        <el-form-item label="下一步"><el-input v-model="followForm.nextAction" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="followDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="submitFollow">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import BaseChart from '@/components/BaseChart.vue'
 import MetricCard from '@/components/MetricCard.vue'
 import SuggestionCards from '@/components/SuggestionCards.vue'
 import { api } from '@/services/api'
 
 const rows = ref<any[]>([])
+const keyword = ref('')
+const followDialogVisible = ref(false)
+const followForm = ref({ projectId: undefined as number | undefined, stage: '已踏勘', content: '', nextAction: '' })
 
-onMounted(async () => (rows.value = await api.getProjectSuggestions()))
+const load = async () => {
+  rows.value = await api.getProjectSuggestions()
+}
+
+onMounted(load)
 
 const highPriorityCount = computed(() => rows.value.filter((row) => row.priority === '高').length)
 const highPotentialCount = computed(() => rows.value.filter((row) => row.potential === '高').length)
 const startedCount = computed(() => rows.value.filter((row) => row.status === '已立项').length)
-const visibleRows = computed(() => rows.value.slice(0, 10))
+const filteredRows = computed(() => {
+  const text = keyword.value.trim().toLowerCase()
+  if (!text) return rows.value
+  return rows.value.filter((row) =>
+    [
+      row.name,
+      row.sourceAlert,
+      row.objectName,
+      row.type,
+      row.investment,
+      row.potential,
+      row.estimatedSaving,
+      row.estimatedRate,
+      row.paybackPeriod,
+      row.partner,
+      row.mode,
+      row.priority,
+      row.status
+    ]
+      .map((item) => String(item ?? '').toLowerCase())
+      .join(' ')
+      .includes(text)
+  )
+})
+const visibleRows = computed(() => filteredRows.value.slice(0, 10))
 
 const cardItems = computed(() =>
-  rows.value.slice(0, 3).map((row, index) => ({
+  filteredRows.value.slice(0, 3).map((row, index) => ({
     name: row.type,
     desc: row.name,
     energy: formatSaving(row),
@@ -133,11 +175,94 @@ const projectPieOption = computed(() => ({
       center: ['35%', '50%'],
       data: [
         { name: '高潜力/高优先', value: highPriorityCount.value },
-        { name: '高潜力/中优先', value: Math.max(highPotentialCount.value - highPriorityCount.value, 1) },
-        { name: '已踏勘', value: rows.value.filter((row) => row.status === '已踏勘').length },
+        { name: '高潜力/中优先', value: Math.max(highPotentialCount.value - highPriorityCount.value, 0) },
+        { name: '已踏勘', value: filteredRows.value.filter((row) => row.status === '已踏勘').length },
         { name: '已立项', value: startedCount.value }
       ]
     }
   ]
 }))
+
+const nextStatus = (status: string) => {
+  if (status === '待沟通') return '已踏勘'
+  if (status === '已踏勘') return '已立项'
+  if (status === '已立项') return '已转化'
+  return '已转化'
+}
+
+const openFollowDialog = (row?: any) => {
+  const target = row || rows.value[0]
+  if (!target?.id) {
+    ElMessage.info('暂无可跟进项目')
+    return
+  }
+  const stage = nextStatus(target.status)
+  followForm.value = {
+    projectId: Number(target.id),
+    stage,
+    content: `已跟进${target.name}，当前推进至${stage}阶段。`,
+    nextAction: stage === '已转化' ? '进入项目实施与验收跟踪' : '继续确认客户时间与实施边界'
+  }
+  followDialogVisible.value = true
+}
+
+const submitFollow = async () => {
+  if (!followForm.value.projectId) return
+  await api.addProjectFollowup(followForm.value.projectId, {
+    stage: followForm.value.stage,
+    content: followForm.value.content,
+    nextAction: followForm.value.nextAction
+  })
+  followDialogVisible.value = false
+  ElMessage.success(`项目状态已更新为${followForm.value.stage}`)
+  await load()
+}
+
+const viewDetail = async (row: any) => {
+  const detail: any = await api.getProjectSuggestion(row.id)
+  const followups: any[] = await api.getProjectFollowups(row.id)
+  await ElMessageBox.alert(
+    `项目对象：${detail.objectName || row.objectName || '--'}\n节能潜力：${detail.potential || row.potential || '--'}\n最近跟进：${followups[0]?.content || '暂无跟进记录'}`,
+    detail.name || row.name,
+    { confirmButtonText: '知道了' }
+  )
+}
+
+const handleSearch = () => {
+  ElMessage.success(`已筛选出 ${filteredRows.value.length} 条项目建议`)
+}
+
+const resetSearch = () => {
+  keyword.value = ''
+}
 </script>
+
+<style scoped>
+.suggestion-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 0 16px;
+  border-top: 1px solid #edf1f7;
+}
+
+.suggestion-filter :deep(.el-input) {
+  flex: 1 1 420px;
+  max-width: 620px;
+}
+
+.suggestion-filter > div {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .suggestion-filter :deep(.el-input),
+  .suggestion-filter > div {
+    width: 100%;
+    max-width: none;
+  }
+}
+</style>

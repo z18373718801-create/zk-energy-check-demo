@@ -1,7 +1,9 @@
 package com.zkenergy.check.controller;
 
 import com.zkenergy.check.service.MapService;
+import com.zkenergy.check.service.PermissionService;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -13,19 +15,40 @@ import java.util.Map;
 @RequestMapping("/api/auth")
 public class AuthController {
     private final MapService mapService;
+    private final PermissionService permissionService;
 
-    public AuthController(MapService mapService) {
+    public AuthController(MapService mapService, PermissionService permissionService) {
         this.mapService = mapService;
+        this.permissionService = permissionService;
     }
 
     @PostMapping("/login")
     public ResponseEntity<?> login(@RequestBody Map<String, Object> body) {
-        String username = String.valueOf(body.getOrDefault("username", "admin"));
-        String password = String.valueOf(body.getOrDefault("password", "123456"));
+        String username = text(body.get("username"));
+        String password = text(body.get("password"));
+        if (!StringUtils.hasText(username) || !StringUtils.hasText(password)) {
+            return ResponseEntity.status(401).body(Map.of("message", "用户名或密码错误"));
+        }
         Map<String, Object> user = mapService.auth(username, password);
         if (user == null) {
             return ResponseEntity.status(401).body(Map.of("message", "用户名或密码错误"));
         }
-        return ResponseEntity.ok(user);
+        return ResponseEntity.ok(permissionService.userPayload(username));
+    }
+
+    @PostMapping("/register")
+    public ResponseEntity<?> register(@RequestBody Map<String, Object> body) {
+        try {
+            Map<String, Object> user = mapService.register(body);
+            return ResponseEntity.ok(permissionService.userPayload(String.valueOf(user.get("name"))));
+        } catch (IllegalArgumentException ex) {
+            String message = ex.getMessage() == null ? "注册信息不完整" : ex.getMessage();
+            int status = message.contains("已存在") ? 409 : 400;
+            return ResponseEntity.status(status).body(Map.of("message", message));
+        }
+    }
+
+    private String text(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
     }
 }

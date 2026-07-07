@@ -1,6 +1,8 @@
 package com.zkenergy.check.controller;
 
 import com.zkenergy.check.service.MapService;
+import com.zkenergy.check.service.DiagnosisService;
+import com.zkenergy.check.service.ReportService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,14 +21,23 @@ import java.util.Map;
 @RequestMapping("/api")
 public class CrudController {
     private final MapService mapService;
+    private final DiagnosisService diagnosisService;
+    private final ReportService reportService;
 
-    public CrudController(MapService mapService) {
+    public CrudController(MapService mapService, DiagnosisService diagnosisService, ReportService reportService) {
         this.mapService = mapService;
+        this.diagnosisService = diagnosisService;
+        this.reportService = reportService;
     }
 
     @GetMapping("/customers")
     public List<Map<String, Object>> customers() {
         return mapService.list("customer", "id");
+    }
+
+    @GetMapping("/customers/summary")
+    public Map<String, Object> customerSummary() {
+        return mapService.moduleSummary("customers");
     }
 
     @PostMapping("/customers")
@@ -50,6 +61,11 @@ public class CrudController {
         return mapService.list("building", "id");
     }
 
+    @GetMapping("/buildings/summary")
+    public Map<String, Object> buildingSummary() {
+        return mapService.moduleSummary("buildings");
+    }
+
     @PostMapping("/buildings")
     public Map<String, Object> createBuilding(@RequestBody Map<String, Object> body) {
         return mapService.create("building", body, fields("customerId", "name", "type", "area", "floors", "users", "openTime", "acType", "lightingType", "metering", "waterMeter", "score", "grade"));
@@ -69,6 +85,11 @@ public class CrudController {
     @GetMapping("/enterprises")
     public List<Map<String, Object>> enterprises() {
         return mapService.list("enterprise", "id");
+    }
+
+    @GetMapping("/enterprises/summary")
+    public Map<String, Object> enterpriseSummary() {
+        return mapService.moduleSummary("enterprises");
     }
 
     @PostMapping("/enterprises")
@@ -92,6 +113,11 @@ public class CrudController {
         return mapService.list("device", "id");
     }
 
+    @GetMapping("/devices/summary")
+    public Map<String, Object> deviceSummary() {
+        return mapService.moduleSummary("devices");
+    }
+
     @PostMapping("/devices")
     public Map<String, Object> createDevice(@RequestBody Map<String, Object> body) {
         return mapService.create("device", body, fields("name", "code", "type", "objectType", "objectId", "buildingId", "enterpriseId", "location", "communication", "status"));
@@ -111,6 +137,11 @@ public class CrudController {
     @GetMapping("/measure-points")
     public List<Map<String, Object>> measurePoints() {
         return mapService.list("measure_point", "id");
+    }
+
+    @GetMapping("/measure-points/summary")
+    public Map<String, Object> measurePointSummary() {
+        return mapService.moduleSummary("measure-points");
     }
 
     @PostMapping("/measure-points")
@@ -134,6 +165,11 @@ public class CrudController {
         return mapService.list("diagnosis_rule", "id");
     }
 
+    @GetMapping("/rules/summary")
+    public Map<String, Object> ruleSummary() {
+        return mapService.moduleSummary("rules");
+    }
+
     @PostMapping("/rules")
     public Map<String, Object> createRule(@RequestBody Map<String, Object> body) {
         return mapService.create("diagnosis_rule", body, fields("code", "name", "category", "logic", "threshold", "enabled"));
@@ -155,9 +191,14 @@ public class CrudController {
         return mapService.list("check_task", "id");
     }
 
+    @GetMapping("/check-tasks/summary")
+    public Map<String, Object> checkTaskSummary() {
+        return mapService.moduleSummary("check-tasks");
+    }
+
     @PostMapping("/check-tasks")
     public Map<String, Object> createCheckTask(@RequestBody Map<String, Object> body) {
-        return mapService.create("check_task", body, fields("taskNo", "name", "objectType", "objectName", "buildingId", "enterpriseId", "startDate", "endDate", "qualityGrade", "score", "grade", "status"));
+        return diagnosisService.createTask(body);
     }
 
     @PutMapping("/check-tasks/{id}")
@@ -173,7 +214,28 @@ public class CrudController {
 
     @PostMapping("/check-tasks/{id}/run")
     public Map<String, Object> runCheckTask(@PathVariable long id) {
-        return mapService.runCheckTask(id);
+        return diagnosisService.runTask(id);
+    }
+
+    @GetMapping("/check-tasks/{id}/result")
+    public Map<String, Object> checkTaskResult(@PathVariable long id) {
+        return diagnosisService.result(id);
+    }
+
+    @PostMapping("/check-tasks/{id}/reports")
+    public Map<String, Object> generateTaskReport(@PathVariable long id) {
+        return reportService.generateForTask(id);
+    }
+
+    @PostMapping("/check-tasks/reports/batch")
+    public Map<String, Object> generateTaskReports(@RequestBody Map<String, Object> body) {
+        List<?> ids = (List<?>) body.getOrDefault("ids", List.of());
+        int count = 0;
+        for (Object id : ids) {
+            reportService.generateForTask(Long.parseLong(String.valueOf(id)));
+            count++;
+        }
+        return Map.of("count", count, "message", "已生成" + count + "份报告", "affectedIds", ids);
     }
 
     @GetMapping("/alerts")
@@ -223,6 +285,11 @@ public class CrudController {
         return mapService.list("project_suggestion", "id");
     }
 
+    @GetMapping("/project-suggestions/{id}")
+    public Map<String, Object> projectSuggestion(@PathVariable long id) {
+        return mapService.get("project_suggestion", id);
+    }
+
     @PostMapping("/project-suggestions")
     public Map<String, Object> createProjectSuggestion(@RequestBody Map<String, Object> body) {
         return mapService.create("project_suggestion", body, fields("name", "sourceAlert", "objectName", "type", "measure", "investment", "potential", "partner", "mode", "priority", "status"));
@@ -242,6 +309,11 @@ public class CrudController {
     @GetMapping("/carbon-factors")
     public List<Map<String, Object>> carbonFactors() {
         return mapService.list("carbon_factor", "id");
+    }
+
+    @GetMapping("/carbon-factors/summary")
+    public Map<String, Object> carbonFactorSummary() {
+        return mapService.moduleSummary("carbon-factors");
     }
 
     @PostMapping("/carbon-factors")
@@ -275,6 +347,11 @@ public class CrudController {
         return mapService.list("data_quality_issue", "id");
     }
 
+    @GetMapping("/data-quality/summary")
+    public Map<String, Object> dataQualitySummary() {
+        return mapService.dataQualitySummary();
+    }
+
     @GetMapping("/profiles/buildings")
     public List<Map<String, Object>> buildingProfiles() {
         return mapService.energyProfiles("building");
@@ -290,20 +367,9 @@ public class CrudController {
         return mapService.list("sys_user", "id");
     }
 
-    @PostMapping("/users")
-    public Map<String, Object> createUser(@RequestBody Map<String, Object> body) {
-        return mapService.create("sys_user", body, fields("name", "realName", "phone", "email", "status", "password"));
-    }
-
-    @PutMapping("/users/{id}")
-    public Map<String, Object> updateUser(@PathVariable long id, @RequestBody Map<String, Object> body) {
-        return mapService.update("sys_user", id, body, fields("name", "realName", "phone", "email", "status", "password"));
-    }
-
-    @DeleteMapping("/users/{id}")
-    public ResponseEntity<Void> deleteUser(@PathVariable long id) {
-        mapService.delete("sys_user", id);
-        return ResponseEntity.noContent().build();
+    @GetMapping("/users/summary")
+    public Map<String, Object> userSummary() {
+        return mapService.moduleSummary("users");
     }
 
     @GetMapping("/roles")
@@ -311,20 +377,9 @@ public class CrudController {
         return mapService.list("sys_role", "id");
     }
 
-    @PostMapping("/roles")
-    public Map<String, Object> createRole(@RequestBody Map<String, Object> body) {
-        return mapService.create("sys_role", body, fields("code", "name", "status"));
-    }
-
-    @PutMapping("/roles/{id}")
-    public Map<String, Object> updateRole(@PathVariable long id, @RequestBody Map<String, Object> body) {
-        return mapService.update("sys_role", id, body, fields("code", "name", "status"));
-    }
-
-    @DeleteMapping("/roles/{id}")
-    public ResponseEntity<Void> deleteRole(@PathVariable long id) {
-        mapService.delete("sys_role", id);
-        return ResponseEntity.noContent().build();
+    @GetMapping("/roles/summary")
+    public Map<String, Object> roleSummary() {
+        return mapService.moduleSummary("roles");
     }
 
     @GetMapping("/dictionaries")
@@ -332,20 +387,9 @@ public class CrudController {
         return mapService.list("dict_type", "id");
     }
 
-    @PostMapping("/dictionaries")
-    public Map<String, Object> createDictionary(@RequestBody Map<String, Object> body) {
-        return mapService.create("dict_type", body, fields("code", "name", "status"));
-    }
-
-    @PutMapping("/dictionaries/{id}")
-    public Map<String, Object> updateDictionary(@PathVariable long id, @RequestBody Map<String, Object> body) {
-        return mapService.update("dict_type", id, body, fields("code", "name", "status"));
-    }
-
-    @DeleteMapping("/dictionaries/{id}")
-    public ResponseEntity<Void> deleteDictionary(@PathVariable long id) {
-        mapService.delete("dict_type", id);
-        return ResponseEntity.noContent().build();
+    @GetMapping("/dictionaries/summary")
+    public Map<String, Object> dictionarySummary() {
+        return mapService.moduleSummary("dictionaries");
     }
 
     private List<String> fields(String... fields) {

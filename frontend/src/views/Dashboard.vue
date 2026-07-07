@@ -2,10 +2,10 @@
   <div class="page dashboard-page">
     <div class="page-header">
       <div>
-        <h1 class="page-title">首页驾驶舱 <el-icon><InfoFilled /></el-icon></h1>
-        <div class="page-subtitle">更新时间：2025-05-15 10:30:00</div>
+        <h1 class="page-title">首页 <el-icon><InfoFilled /></el-icon></h1>
+        <div class="page-subtitle">更新时间：2026-06-25</div>
       </div>
-      <el-button type="primary" :icon="Refresh">刷新数据</el-button>
+      <el-button type="primary" :icon="Refresh" :loading="loading" @click="loadDashboard">刷新数据</el-button>
     </div>
 
     <div class="metric-grid dense">
@@ -41,7 +41,7 @@
     <div class="panel panel-body table-card">
       <div class="section-head">
         <h3 class="panel-title">最新告警 / 活动</h3>
-        <el-button link type="primary">查看更多</el-button>
+        <el-button link type="primary" @click="router.push('/data-analysis/alerts')">查看更多</el-button>
       </div>
       <el-table :data="activityRows" size="small">
         <el-table-column prop="time" label="时间" width="170" />
@@ -66,32 +66,36 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { InfoFilled, Refresh } from '@element-plus/icons-vue'
 import BaseChart from '@/components/BaseChart.vue'
 import MetricCard from '@/components/MetricCard.vue'
 import RankList from '@/components/RankList.vue'
 import { api } from '@/services/api'
 
-const dashboard = ref<any>({ metrics: [], monthlyEnergy: [], hourlyEnergy: [], alerts: [], reports: [], buildings: [], enterprises: [] })
+const dashboard = ref<any>({ metrics: [], monthlyEnergy: [], hourlyEnergy: [], alerts: [], reports: [], buildingRank: [], enterpriseRank: [], alertDistribution: [], gradeDistribution: [] })
+const loading = ref(false)
+const router = useRouter()
 
-onMounted(async () => {
-  dashboard.value = await api.getDashboard()
-})
+const loadDashboard = async () => {
+  loading.value = true
+  try {
+    dashboard.value = await api.getDashboard()
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadDashboard)
 
 const metrics = computed(() => {
   const base = dashboard.value.metrics || []
-  return [
-    { label: '客户数量', value: base[0]?.value ?? 128, unit: '家', trend: '较上月 ↑ 8.5%', icon: 'User', color: '#0b64d8' },
-    { label: '建筑数量', value: base[1]?.value ?? 356, unit: '栋', trend: '较上月 ↑ 7.2%', icon: 'OfficeBuilding', color: '#2f80ed' },
-    { label: '企业数量', value: base[2]?.value ?? 68, unit: '家', trend: '较上月 ↑ 5.6%', icon: 'School', color: '#12b8c8' },
-    { label: '设备数量', value: base[3]?.value ?? 4892, unit: '台', trend: '较上月 ↑ 6.1%', icon: 'Monitor', color: '#6366f1' },
-    { label: '测点数量', value: base[4]?.value ?? 28745, unit: '个', trend: '较上月 ↑ 7.8%', icon: 'TrendCharts', color: '#4caf50' },
-    { label: '本月用电量', value: '12,345,678', unit: 'kWh', trend: '较上月 ↓ 4.3%', icon: 'Lightning', color: '#1f6fff' },
-    { label: '本月用水量', value: '78,765', unit: 'm3', trend: '较上月 ↓ 3.6%', icon: 'Watermelon', color: '#0ea5e9' },
-    { label: '碳排估算', value: '8,765', unit: 'tCO2e', trend: '较上月 ↓ 4.7%', icon: 'Promotion', color: '#12b8c8' },
-    { label: '异常数量', value: base[7]?.value ?? dashboard.value.alerts?.length ?? 56, unit: '个', trend: '较上月 ↑ 16.7%', icon: 'Warning', color: '#ff6b35' },
-    { label: '项目建议数量', value: 23, unit: '个', trend: '较上月 ↑ 9.5%', icon: 'Opportunity', color: '#69bf3b' }
-  ]
+  const icons = ['User', 'OfficeBuilding', 'School', 'Monitor', 'TrendCharts', 'Lightning', 'Watermelon', 'Warning']
+  const colors = ['#0b64d8', '#2f80ed', '#12b8c8', '#6366f1', '#4caf50', '#1f6fff', '#0ea5e9', '#ff6b35']
+  const cards = base.map((item: any, index: number) => ({ ...item, icon: icons[index] || 'DataBoard', color: colors[index] || '#0b64d8' }))
+  cards.push({ label: '碳排估算', value: dashboard.value.carbonTotal || 0, unit: 'tCO2e', trend: '实时统计', icon: 'Promotion', color: '#12b8c8' })
+  cards.push({ label: '项目建议数量', value: dashboard.value.suggestionCount || 0, unit: '个', trend: '实时统计', icon: 'Opportunity', color: '#69bf3b' })
+  return cards
 })
 
 const hourly = computed(() => (dashboard.value.hourlyEnergy || []).slice(-30))
@@ -113,17 +117,11 @@ const waterOption = computed(() => ({
 }))
 
 const buildingRank = computed(() =>
-  (dashboard.value.buildings || []).map((item: any, index: number) => ({
-    name: item.name,
-    value: Math.round((item.area || 12000) * (index + 5.6))
-  }))
+  (dashboard.value.buildingRank || []).map((item: any) => ({ name: item.name, value: Number(item.value || 0) }))
 )
 
 const enterpriseRank = computed(() =>
-  (dashboard.value.enterprises || []).map((item: any, index: number) => ({
-    name: item.name,
-    value: Math.round((item.outputValue || 8000) * (index + 18.5))
-  }))
+  (dashboard.value.enterpriseRank || []).map((item: any) => ({ name: item.name, value: Number(item.value || 0) }))
 )
 
 const alertPieOption = computed(() => ({
@@ -136,14 +134,7 @@ const alertPieOption = computed(() => ({
       center: ['36%', '50%'],
       label: { show: false },
       labelLine: { show: false },
-      data: [
-        { name: '夜间用电异常', value: 16 },
-        { name: '周末用电异常', value: 12 },
-        { name: '漏量超限', value: 8 },
-        { name: '水量异常', value: 7 },
-        { name: '数据质量问题', value: 6 },
-        { name: '设备离线', value: 4 }
-      ]
+      data: dashboard.value.alertDistribution || []
     }
   ]
 }))
@@ -158,27 +149,20 @@ const gradePieOption = computed(() => ({
       center: ['36%', '50%'],
       label: { show: false },
       labelLine: { show: false },
-      data: [
-        { name: '优秀', value: 78, itemStyle: { color: '#55c265' } },
-        { name: '良好', value: 142, itemStyle: { color: '#3b82f6' } },
-        { name: '一般', value: 86, itemStyle: { color: '#f59e0b' } },
-        { name: '较差', value: 34, itemStyle: { color: '#ff7a45' } },
-        { name: '差', value: 16, itemStyle: { color: '#ef4444' } }
-      ]
+      data: dashboard.value.gradeDistribution || []
     }
-  ],
-  graphic: [{ type: 'text', left: '28%', top: '45%', style: { text: '356\n总建筑数', textAlign: 'center', fill: '#17325f', fontSize: 14, fontWeight: 700 } }]
+  ]
 }))
 
 const activityRows = computed(() =>
   [
     ...dashboard.value.alerts.map((alert: any) => ({
-      time: `${alert.time} 10:15:32`,
+      time: alert.time,
       type: '能耗异常',
       level: alert.level,
       title: `${alert.objectName}${alert.type}异常：${alert.basis}`,
       objectName: alert.objectName,
-      source: 'AI 能效体检',
+      source: '综合诊断',
       status: alert.status
     })),
     ...dashboard.value.reports.slice(0, 2).map((report: any) => ({

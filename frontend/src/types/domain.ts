@@ -15,6 +15,7 @@ export interface Customer {
 export interface Building {
   id: number
   customerId: number
+  customerName?: string
   name: string
   type: string
   area: number
@@ -32,6 +33,7 @@ export interface Building {
 export interface Enterprise {
   id: number
   customerId: number
+  customerName?: string
   name: string
   industry: string
   product: string
@@ -52,6 +54,7 @@ export interface Device {
   type: string
   objectType: ObjectType
   objectId: number
+  objectName?: string
   location: string
   communication: string
   status: string
@@ -62,6 +65,7 @@ export interface MeasurePoint {
   name: string
   code: string
   deviceId: number
+  deviceName?: string
   dataType: string
   unit: string
   energyType: string

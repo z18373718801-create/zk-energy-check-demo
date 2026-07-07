@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>振坤AI能效体检系统</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">EC</div>
+        <div>
+          <strong>振坤AI能效体检系统</strong>
+          <span></span>
+        </div>
+      </div>
+      <nav id="nav"></nav>
+    </aside>
+
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">建档 · 导数 · 分析 · 诊断 · 分析 · 报告 · 项目</p>
+          <h1 id="page-title">首页概览</h1>
+        </div>
+        <div class="user-pill">系统管理员</div>
+      </header>
+
+      <section id="app" class="workspace"></section>
+    </main>
+
+    <dialog id="modal">
+      <form method="dialog" class="modal-card">
+        <header>
+          <h2 id="modal-title">新增</h2>
+          <button class="icon-button" value="cancel" aria-label="关闭">×</button>
+        </header>
+        <div id="modal-body" class="form-grid"></div>
+        <footer>
+          <button class="ghost" value="cancel">取消</button>
+          <button id="modal-submit" class="primary" value="default">保存</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

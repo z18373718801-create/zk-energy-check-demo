@@ -50,4 +50,9 @@ public class AnalysisController {
     public Map<String, Object> nightWeekend(@RequestParam Map<String, String> filters) {
         return analysisService.nightWeekend(filters);
     }
+
+    @GetMapping("/curve")
+    public List<Map<String, Object>> curve(@RequestParam Map<String, String> filters) {
+        return analysisService.curve(filters);
+    }
 }

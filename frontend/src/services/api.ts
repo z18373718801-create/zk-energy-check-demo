@@ -1,21 +1,4 @@
-import {
-  alerts,
-  buildings,
-  checkTasks,
-  customers,
-  devices,
-  diagnosisRules,
-  enterprises,
-  hourlyEnergy,
-  measurePoints,
-  monthlyEnergy,
-  projectSuggestions,
-  reports
-} from '@/mock/data'
-
-const wait = <T>(data: T, delay = 120) => new Promise<T>((resolve) => window.setTimeout(() => resolve(data), delay))
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api'
-const ENABLE_MOCK_FALLBACK = import.meta.env.VITE_ENABLE_MOCK_FALLBACK === 'true'
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api'
 
 const codeMaps: Record<string, Record<string, string>> = {
   customerType: { school: '学校', hospital: '医院', park: '园区', enterprise: '企业', government: '机关', commercial: '商业建筑' },
@@ -79,6 +62,7 @@ const normalizeRow = (path: string, input: Record<string, any>) => {
   }
 
   if (path.includes('/buildings')) {
+    row.customerName = pick(row, 'customerName')
     row.type = pick(row, 'type') || label('buildingType', row.typeCode)
     row.users = pick(row, 'users', 'userCount')
     row.acType = pick(row, 'acType') || label('acType', row.acTypeCode)
@@ -90,6 +74,7 @@ const normalizeRow = (path: string, input: Record<string, any>) => {
   }
 
   if (path.includes('/enterprises')) {
+    row.customerName = pick(row, 'customerName')
     row.industry = pick(row, 'industry') || label('industry', row.industryCode)
     row.employees = pick(row, 'employees', 'employeeCount')
     row.energyTypes = Array.isArray(row.energyTypes) ? row.energyTypes : String(row.energyTypes || '').split(/[、,]/).filter(Boolean)
@@ -98,14 +83,18 @@ const normalizeRow = (path: string, input: Record<string, any>) => {
   }
 
   if (path.includes('/devices')) {
+    const rawObjectType = pick(row, 'objectType')
+    const objectId = Number(pick(row, 'objectId', 'buildingId', 'enterpriseId'))
     row.type = pick(row, 'type') || label('deviceType', row.typeCode)
-    row.objectType = label('objectType', pick(row, 'objectType'))
-    row.objectId = pick(row, 'objectId', 'buildingId', 'enterpriseId')
+    row.objectType = label('objectType', rawObjectType)
+    row.objectId = objectId || pick(row, 'objectId', 'buildingId', 'enterpriseId')
+    row.objectName = pick(row, 'objectName')
     row.communication = pick(row, 'communication') || label('communication', row.communicationCode)
     row.status = pick(row, 'status') || label('onlineStatus', row.onlineStatusCode)
   }
 
   if (path.includes('/measure-points')) {
+    row.deviceName = pick(row, 'deviceName')
     row.dataType = pick(row, 'dataType') || label('dataType', row.dataTypeCode)
     row.energyType = pick(row, 'energyType') || label('energyType', row.energyTypeCode)
     row.analysis = pick(row, 'analysis', 'isAnalysisEnabled')
@@ -165,9 +154,9 @@ const normalizeRow = (path: string, input: Record<string, any>) => {
     row.outputValue = Number(pick(row, 'outputValue') || 0)
     row.outputAmount = Number(pick(row, 'outputAmount') || 0)
     row.energyTypes = Array.isArray(row.energyTypes) ? row.energyTypes : String(row.energyTypes || '').split(/[、,]/).filter(Boolean)
-    row.grade = pick(row, 'grade', 'gradeCode') || 'B'
+    row.grade = pick(row, 'grade', 'gradeCode')
     row.qualityGrade = pick(row, 'qualityGrade', 'qualityGradeCode')
-    row.score = Number(pick(row, 'score') || 78)
+    row.score = Number(pick(row, 'score') || 0)
     row.weekendRatio = Number(pick(row, 'weekendRatio') || 0)
     row.nightRatio = Number(pick(row, 'nightRatio') || 0)
     row.alertCount = Number(pick(row, 'alertCount') || 0)
@@ -198,32 +187,145 @@ const normalizeResponse = <T>(path: string, data: T): T => {
   return data
 }
 
-type ApiRequestOptions = RequestInit & { fallbackOnError?: boolean }
+type ApiRequestOptions = RequestInit
 
-const request = async <T>(path: string, fallback: T, options: ApiRequestOptions = {}) => {
-  const { fallbackOnError = ENABLE_MOCK_FALLBACK, ...fetchOptions } = options
+const emitApiLoading = (delta: 1 | -1) => {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent('zk-api-loading', { detail: { delta } }))
+}
+
+const withApiLoading = async <T>(task: () => Promise<T>) => {
+  emitApiLoading(1)
   try {
-    const isFormData = fetchOptions.body instanceof FormData
+    return await task()
+  } finally {
+    emitApiLoading(-1)
+  }
+}
+
+const headerRecord = (headers?: HeadersInit) => {
+  const result: Record<string, string> = {}
+  if (!headers) return result
+  if (headers instanceof Headers) {
+    headers.forEach((value, key) => {
+      result[key] = value
+    })
+  } else if (Array.isArray(headers)) {
+    headers.forEach(([key, value]) => {
+      result[key] = value
+    })
+  } else {
+    Object.assign(result, headers)
+  }
+  return result
+}
+
+const authHeaders = (): Record<string, string> => {
+  const token = localStorage.getItem('zk_user_token')
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+const clearSessionOnUnauthorized = (status: number) => {
+  if (status !== 401 && status !== 403) return
+  ;['zk_user_name', 'zk_user_role', 'zk_user_token', 'zk_user_menus', 'zk_user_permissions'].forEach((key) => {
+    localStorage.removeItem(key)
+  })
+  if (window.location.pathname !== '/login') {
+    window.location.href = '/login'
+  }
+}
+
+const request = async <T = any>(path: string, options: ApiRequestOptions = {}) => {
+  return withApiLoading(async () => {
+    const isFormData = options.body instanceof FormData
     const response = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
       headers: isFormData
-        ? { ...(fetchOptions.headers || {}) }
+        ? { ...authHeaders(), ...headerRecord(options.headers) }
         : {
             'Content-Type': 'application/json',
-            ...(fetchOptions.headers || {})
-          },
-      ...fetchOptions
+            ...authHeaders(),
+            ...headerRecord(options.headers)
+          }
     })
     if (!response.ok) {
+      clearSessionOnUnauthorized(response.status)
+      const text = await response.text().catch(() => '')
+      let message = text || `HTTP ${response.status}`
+      try {
+        const body = JSON.parse(text)
+        message = body?.message || message
+      } catch {
+        // Keep the original response text when it is not JSON.
+      }
+      throw new Error(message)
+    }
+    if (response.status === 204) return null as T
+    const text = await response.text()
+    if (!text) return null as T
+    return normalizeResponse(path, JSON.parse(text)) as T
+  })
+}
+
+const blobRequest = async (path: string, options: ApiRequestOptions = {}) => {
+  return withApiLoading(async () => {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers: {
+        ...authHeaders(),
+        ...headerRecord(options.headers)
+      }
+    })
+    if (!response.ok) {
+      clearSessionOnUnauthorized(response.status)
+      const text = await response.text().catch(() => '')
+      let message = text || `HTTP ${response.status}`
+      try {
+        const body = JSON.parse(text)
+        message = body?.message || message
+      } catch {
+        // Keep the raw server message.
+      }
+      throw new Error(message)
+    }
+    return response.blob()
+  })
+}
+
+const textRequest = async (path: string, options: ApiRequestOptions = {}) => {
+  return withApiLoading(async () => {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers: {
+        ...authHeaders(),
+        ...headerRecord(options.headers)
+      }
+    })
+    if (!response.ok) {
+      clearSessionOnUnauthorized(response.status)
       const text = await response.text().catch(() => '')
       throw new Error(text || `HTTP ${response.status}`)
     }
-    return normalizeResponse(path, await response.json()) as T
-  } catch (error) {
-    console.error(`[api] request failed for ${path}`, error)
-    if (!fallbackOnError) throw error
-    console.warn(`[api] fallback to mock for ${path}; enable only for local UI development`, error)
-    return wait(normalizeResponse(path, fallback))
-  }
+    return response.text()
+  })
+}
+
+const saveBlob = async (path: string, filename: string, options: ApiRequestOptions = {}) => {
+  const blob = await blobRequest(path, options)
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+const openBlob = async (path: string, mimeType = 'application/pdf') => {
+  const blob = await blobRequest(path)
+  const url = URL.createObjectURL(new Blob([blob], { type: mimeType }))
+  window.open(url, '_blank', 'noopener,noreferrer')
 }
 
 const queryString = (params: Record<string, any> = {}) => {
@@ -235,147 +337,57 @@ const queryString = (params: Record<string, any> = {}) => {
   return text ? `?${text}` : ''
 }
 
-const mutate = <T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: Record<string, any>) =>
-  request<T>(path, undefined as T, {
-    method,
-    body: body ? JSON.stringify(body) : undefined,
-    fallbackOnError: false
-  })
-
-const dashboardFallback = {
-  metrics: [
-    { label: '客户数量', value: customers.length, unit: '家', trend: '+12%' },
-    { label: '建筑数量', value: buildings.length, unit: '栋', trend: '+8%' },
-    { label: '企业数量', value: enterprises.length, unit: '家', trend: '+5%' },
-    { label: '设备数量', value: devices.length, unit: '台', trend: '+18%' },
-    { label: '测点数量', value: measurePoints.length, unit: '个', trend: '+22%' },
-    { label: '本月用电量', value: '78,765', unit: 'kWh', trend: '-4.3%' },
-    { label: '本月用水量', value: '8,745', unit: 'm3', trend: '+2.1%' },
-    { label: '异常数量', value: alerts.length, unit: '项', trend: '+6%' }
-  ],
-  monthlyEnergy,
-  hourlyEnergy,
-  alerts,
-  reports,
-  buildings,
-  enterprises
-}
-
-const importRecordsFallback = [
-  { id: 1, batchNo: 'IMP202506170001', name: '2025年第一教学楼小时能耗.xlsx', type: '能耗数据', objectName: '第一教学楼', rows: 720, success: 718, failed: 2, time: '2025-06-17 10:30', status: '导入成功' },
-  { id: 2, batchNo: 'IMP202506160001', name: '园区设备台账.xlsx', type: '设备台账', objectName: '全部对象', rows: 20, success: 20, failed: 0, time: '2025-06-16 10:30', status: '导入成功' },
-  { id: 3, batchNo: 'IMP202506150001', name: '测点配置补充.xlsx', type: '测点配置', objectName: '全部对象', rows: 50, success: 48, failed: 2, time: '2025-06-15 10:30', status: '待质检' }
-]
-
-const qualityChecksFallback = [
-  { id: 1, checkNo: 'DQ202506170001', batchNo: 'IMP202506170001', objectName: '第一教学楼', score: 84, grade: 'B', status: '已完成', checkedAt: '2025-06-17 11:00' }
-]
-
-const qualityIssuesFallback = [
-  { id: 1, code: 'DQI-001', batch: 'IMP202506170001', objectName: '第一教学楼', pointCode: 'POINT-001', type: '缺失值', level: '高', time: '2025-01-01 00:00:00', basis: '导入数据存在缺失值问题', advice: '建议补录、核查或调整测点映射', status: '待处理' }
-]
-
-const carbonFactorsFallback = [
-  { id: 1, energy: '电', factor: 0.5703, unit: 'kgCO2/kWh', region: '华东区域', status: '启用' },
-  { id: 2, energy: '天然气', factor: 2.1622, unit: 'kgCO2/m3', region: '全国默认', status: '启用' },
-  { id: 3, energy: '水', factor: 0.168, unit: 'kgCO2/m3', region: '全国默认', status: '启用' }
-]
-
-const usersFallback = [
-  { id: 1, name: 'admin', realName: '系统管理员', role: '系统管理员', phone: '13800000001', status: '启用', lastLogin: '2026-06-17 14:20' }
-]
-
-const rolesFallback = [
-  { id: 1, name: '系统管理员', users: 1, menuCount: 23, permissions: '全部菜单、规则、字典、用户管理', status: '启用' }
-]
-
-const dictionariesFallback = [
-  { id: 1, code: 'customer_type', name: '客户类型', values: '学校、医院、园区、企业、机关、商业建筑', itemCount: 6, status: '启用' }
-]
-
-const analysisSummaryFallback = {
-  totalElectricity: 945180,
-  totalWater: 104940,
-  totalGas: 7560,
-  comprehensiveEnergy: 775.3,
-  totalCarbon: 539.1,
-  energyCost: 82.4,
-  unitAreaElectricity: 78.76,
-  unitAreaWater: 8.745,
-  unitOutputEnergy: 118.2,
-  mom: -4.3,
-  yoy: null,
-  nightRatio: 28,
-  weekendRatio: 68
-}
-
-const analysisTopFallback = [
-  { name: '第一教学楼', value: 1245678 },
-  { name: '门诊楼', value: 987654 },
-  { name: '住院楼', value: 876543 },
-  { name: '园区综合办公楼', value: 765432 },
-  { name: '图书馆', value: 654321 }
-]
-
-const nightWeekendFallback = { nightRatio: 28, weekendRatio: 68, nightValue: 28700, weekendValue: 65230, totalValue: 98765 }
-
-const profileFallback = buildings.map((item) => ({
-  ...item,
-  objectName: item.name,
-  customerName: customers.find((customer) => customer.id === item.customerId)?.name,
-  annualElectricity: 1245678,
-  annualWater: 12345,
-  annualCarbon: 876.5,
-  nightRatio: 28,
-  weekendRatio: 68,
-  conclusion: '对象总体能效处于可优化区间，夜间和周末用能需要重点关注。',
-  metrics: [],
-  conclusions: [],
-  alertCount: alerts.filter((alert) => alert.objectName === item.name).length,
-  projectCount: projectSuggestions.filter((project) => project.objectName === item.name).length
-}))
-
-const enterpriseProfileFallback = enterprises.map((item) => ({
-  ...item,
-  objectName: item.name,
-  customerName: customers.find((customer) => customer.id === item.customerId)?.name,
-  annualElectricity: 1245678,
-  annualWater: 12345,
-  annualCarbon: 876.5,
-  nightRatio: 28,
-  weekendRatio: 68,
-  conclusion: '对象总体能效处于可优化区间，夜间和周末用能需要重点关注。',
-  metrics: [],
-  conclusions: [],
-  alertCount: alerts.filter((alert) => alert.objectName === item.name).length,
-  projectCount: projectSuggestions.filter((project) => project.objectName === item.name).length
-}))
-
 export const api = {
-  login: (username: string, password = '123456') =>
-    request('/auth/login', { name: username || 'admin', role: '系统管理员', token: 'mock-token' }, {
+  login: (username: string, password: string) =>
+    request('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password })
     }),
-  getDashboard: () => request('/dashboard', dashboardFallback),
-  getCustomers: () => request('/customers', customers),
-  getBuildings: () => request('/buildings', buildings),
-  getEnterprises: () => request('/enterprises', enterprises),
-  getDevices: () => request('/devices', devices),
-  getMeasurePoints: () => request('/measure-points', measurePoints),
-  getMonthlyEnergy: () => request('/analysis/monthly', monthlyEnergy),
-  getHourlyEnergy: () => request('/analysis/hourly', hourlyEnergy),
-  getAnalysisSummary: (params: Record<string, any>) => request(`/analysis/summary${queryString(params)}`, analysisSummaryFallback),
-  getAnalysisTrend: (params: Record<string, any>) => request(`/analysis/trend${queryString(params)}`, monthlyEnergy.map((item) => ({ ...item, label: item.month, month: item.month }))),
-  getAnalysisTop: (params: Record<string, any>) => request(`/analysis/top${queryString(params)}`, analysisTopFallback),
-  getNightWeekend: (params: Record<string, any>) => request(`/analysis/night-weekend${queryString(params)}`, nightWeekendFallback),
-  getRules: () => request('/rules', diagnosisRules),
-  getCheckTasks: () => request('/check-tasks', checkTasks),
-  runCheckTask: (id: number) => request(`/check-tasks/${id}/run`, { ...checkTasks.find((item) => item.id === id), status: '已完成' }, { method: 'POST' }),
-  getAlerts: () => request('/alerts', alerts),
-  getReports: () => request('/reports', reports),
-  getProjectSuggestions: () => request('/project-suggestions', projectSuggestions),
-  getImportRecords: () => request('/import-records', importRecordsFallback),
+  register: (payload: Record<string, any>) =>
+    request('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  getMenus: () => request('/menus'),
+  getDashboard: () => request('/dashboard'),
+  getCustomers: () => request('/customers'),
+  getResourceSummary: (resource: string) => request(`/${resource}/summary`),
+  getBuildings: () => request('/buildings'),
+  getEnterprises: () => request('/enterprises'),
+  getDevices: () => request('/devices'),
+  getMeasurePoints: () => request('/measure-points'),
+  getMonthlyEnergy: () => request('/analysis/monthly'),
+  getHourlyEnergy: () => request('/analysis/hourly'),
+  getAnalysisSummary: (params: Record<string, any>) => request(`/analysis/summary${queryString(params)}`),
+  getAnalysisTrend: (params: Record<string, any>) => request(`/analysis/trend${queryString(params)}`),
+  getAnalysisTop: (params: Record<string, any>) => request(`/analysis/top${queryString(params)}`),
+  getNightWeekend: (params: Record<string, any>) => request(`/analysis/night-weekend${queryString(params)}`),
+  getAnalysisCurve: (params: Record<string, any>) => request(`/analysis/curve${queryString(params)}`),
+  getRules: () => request('/rules'),
+  getCheckTasks: () => request('/check-tasks'),
+  createCheckTask: (payload: Record<string, any>) => request('/check-tasks', { method: 'POST', body: JSON.stringify(payload) }),
+  updateCheckTask: (id: number, payload: Record<string, any>) => request(`/check-tasks/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteCheckTask: (id: number) => request(`/check-tasks/${id}`, { method: 'DELETE' }),
+  runCheckTask: (id: number) => request(`/check-tasks/${id}/run`, { method: 'POST' }),
+  getCheckTaskResult: (id: number) => request(`/check-tasks/${id}/result`),
+  generateTaskReport: (id: number) => request(`/check-tasks/${id}/reports`, { method: 'POST' }),
+  batchGenerateTaskReports: (ids: number[]) => request('/check-tasks/reports/batch', { method: 'POST', body: JSON.stringify({ ids }) }),
+  getAlerts: () => request('/alerts'),
+  getReports: () => request('/reports'),
+  getReport: (id: number) => request(`/reports/${id}`),
+  updateReportConclusion: (id: number, conclusion: string) =>
+    request(`/reports/${id}/conclusion`, { method: 'PUT', body: JSON.stringify({ conclusion }) }),
+  getReportPreview: (id: number) => textRequest(`/reports/${id}/preview`),
+  getReportPdfBlob: (id: number) => blobRequest(`/reports/${id}/pdf`),
+  openReportPdf: (id: number) => openBlob(`/reports/${id}/pdf`),
+  downloadReport: (id: number, filename = '体检报告.pdf') => saveBlob(`/reports/${id}/download`, filename),
+  getProjectSuggestions: () => request('/project-suggestions'),
+  getProjectSuggestion: (id: number) => request(`/project-suggestions/${id}`),
+  updateProjectStatus: (id: number, status: string) => request(`/project-suggestions/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
+  addProjectFollowup: (id: number, payload: Record<string, any>) =>
+    request(`/project-suggestions/${id}/followups`, { method: 'POST', body: JSON.stringify(payload) }),
+  getProjectFollowups: (id: number) => request(`/project-suggestions/${id}/followups`),
+  getImportRecords: () => request('/import-records'),
   uploadImport: (payload: { file: File; importType: string; objectType?: string; buildingId?: number; enterpriseId?: number }) => {
     const formData = new FormData()
     formData.append('file', payload.file)
@@ -383,19 +395,37 @@ export const api = {
     if (payload.objectType) formData.append('objectType', payload.objectType)
     if (payload.buildingId) formData.append('buildingId', String(payload.buildingId))
     if (payload.enterpriseId) formData.append('enterpriseId', String(payload.enterpriseId))
-    return request('/imports/upload', { id: Date.now(), batchNo: 'IMP-DEMO', totalRows: 0, successRows: 0, failedRows: 0, status: 'success' }, { method: 'POST', body: formData, fallbackOnError: false })
+    return request('/imports/upload', { method: 'POST', body: formData })
   },
-  getImportErrors: (id: number) => request(`/imports/${id}/errors`, []),
-  runQualityCheck: (id: number) => request(`/imports/${id}/quality-check`, { id, score: 86, grade: 'B', issueCount: 1, status: '已完成' }, { method: 'POST', fallbackOnError: false }),
-  getQualityChecks: () => request('/data-quality/checks', qualityChecksFallback),
-  getQualityIssues: () => request('/data-quality/issues', qualityIssuesFallback),
-  getBuildingProfiles: () => request('/profiles/buildings', profileFallback),
-  getEnterpriseProfiles: () => request('/profiles/enterprises', enterpriseProfileFallback),
-  getCarbonFactors: () => request('/carbon-factors', carbonFactorsFallback),
-  getUsers: () => request('/users', usersFallback),
-  getRoles: () => request('/roles', rolesFallback),
-  getDictionaries: () => request('/dictionaries', dictionariesFallback),
-  createResource: (resource: string, body: Record<string, any>) => mutate(`/${resource}`, 'POST', body),
-  updateResource: (resource: string, id: number | string, body: Record<string, any>) => mutate(`/${resource}/${id}`, 'PUT', body),
-  deleteResource: (resource: string, id: number | string) => mutate<void>(`/${resource}/${id}`, 'DELETE')
+  getImportErrors: (id: number) => request(`/imports/${id}/errors`),
+  runQualityCheck: (id: number) => request(`/imports/${id}/quality-check`, { method: 'POST' }),
+  getQualityChecks: () => request('/data-quality/checks'),
+  getQualityIssues: () => request('/data-quality/issues'),
+  getDataQualitySummary: () => request('/data-quality/summary'),
+  updateQualityIssueStatus: (id: number, status: string) => request(`/data-quality/issues/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
+  downloadImportTemplate: (type: string) => saveBlob(`/imports/templates/${type}`, `导入模板-${type}.xlsx`),
+  exportImportRecords: () => saveBlob('/import-records/export', '导入记录.xlsx'),
+  exportQualityIssues: () => saveBlob('/data-quality/issues/export', '质检问题.xlsx'),
+  generateQualityReport: () => saveBlob('/data-quality/report', '数据质量报告.xlsx', { method: 'POST' }),
+  getBuildingProfiles: () => request('/profiles/buildings'),
+  getEnterpriseProfiles: () => request('/profiles/enterprises'),
+  getCarbonFactors: () => request('/carbon-factors'),
+  getUsers: () => request('/users'),
+  getRoles: () => request('/roles'),
+  getDictionaries: () => request('/dictionaries'),
+  createResource: (resource: string, payload: Record<string, any>) => request(`/${resource}`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateResource: (resource: string, id: number, payload: Record<string, any>) => request(`/${resource}/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteResource: (resource: string, id: number) => request(`/${resource}/${id}`, { method: 'DELETE' }),
+  runResourceAction: (resource: string, action: string, ids: number[]) => request(`/${resource}/actions/${action}`, { method: 'POST', body: JSON.stringify({ ids }) }),
+  exportResource: (resource: string) => saveBlob(`/export/${resource}`, `${resource}.xlsx`),
+  confirmAlert: (id: number) => request(`/alerts/${id}/confirm`, { method: 'POST' }),
+  batchConfirmAlerts: (ids: number[]) => request('/alerts/batch-confirm', { method: 'POST', body: JSON.stringify({ ids }) }),
+  exportRectificationList: () => saveBlob('/alerts/rectification-list/export', '整改清单.xlsx'),
+  resetPassword: (id: number, password: string) => request(`/users/${id}/reset-password`, { method: 'POST', body: JSON.stringify({ password }) }),
+  getRoleMenus: (id: number) => request(`/roles/${id}/menus`),
+  updateRoleMenus: (id: number, menuIds: number[]) => request(`/roles/${id}/menus`, { method: 'PUT', body: JSON.stringify({ menuIds }) }),
+  getDictionaryItems: (id: number) => request(`/dictionaries/${id}/items`),
+  createDictionaryItem: (id: number, payload: Record<string, any>) => request(`/dictionaries/${id}/items`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateDictionaryItem: (id: number, itemId: number, payload: Record<string, any>) => request(`/dictionaries/${id}/items/${itemId}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteDictionaryItem: (id: number, itemId: number) => request(`/dictionaries/${id}/items/${itemId}`, { method: 'DELETE' })
 }

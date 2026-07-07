@@ -16,7 +16,7 @@
         <el-select v-model="selectedObject" placeholder="对象名称" @change="selectObject">
           <el-option v-for="item in objectOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
-        <el-date-picker v-model="range" type="monthrange" start-placeholder="开始月份" end-placeholder="结束月份" />
+        <el-date-picker v-model="range" type="monthrange" start-placeholder="开始月份" end-placeholder="结束月份" :disabled-date="disabledFutureDate" />
         <el-button type="primary" :loading="loading" @click="loadTrend">查看画像</el-button>
       </div>
     </div>
@@ -92,14 +92,16 @@ import SuggestionCards from '@/components/SuggestionCards.vue'
 import { api } from '@/services/api'
 
 const props = defineProps<{ kind: 'building' | 'enterprise' | 'all'; title: string; subtitle: string }>()
+const DISPLAY_END_DATE = new Date(2026, 5, 25)
+const DISPLAY_END_DATE_TEXT = '2026-06-25'
 const profiles = ref<any[]>([])
 const object = ref<any>({})
 const energy = ref<any[]>([])
 const alerts = ref<any[]>([])
-const selectedCustomer = ref('振坤科技有限公司')
+const selectedCustomer = ref('')
 const selectedObjectType = ref<'all' | 'building' | 'enterprise'>(props.kind === 'all' ? 'all' : props.kind)
 const selectedObject = ref('')
-const range = ref('')
+const range = ref<any>([new Date(2026, 0, 1), DISPLAY_END_DATE])
 const loading = ref(false)
 
 onMounted(async () => {
@@ -115,7 +117,7 @@ onMounted(async () => {
     ...mergeProfiles('enterprise', enterpriseProfiles, enterprises)
   ]
   object.value = preferredProfile(profiles.value) || {}
-  selectedCustomer.value = object.value.customerName || selectedCustomer.value
+  selectedCustomer.value = object.value.customerName || ''
   selectedObjectType.value = props.kind === 'all' ? 'all' : currentKind.value
   selectedObject.value = objectKey(object.value)
   alerts.value = alertRows
@@ -138,7 +140,7 @@ const mergeProfiles = (type: 'building' | 'enterprise', profileRows: any[], arch
       objectType: type,
       name: profile.name || profile.objectName || archive.name,
       objectName: profile.objectName || profile.name || archive.name,
-      customerName: profile.customerName || archive.customerName || selectedCustomer.value
+      customerName: profile.customerName || archive.customerName
     })
   })
 
@@ -154,7 +156,7 @@ const preferredProfile = (rows: any[]) => rows.find((row) => Number(row.area || 
 
 const customerOptions = computed(() => {
   const names = profiles.value.map((item) => item.customerName).filter(Boolean)
-  return [...new Set(names.length ? names : [selectedCustomer.value])]
+  return [...new Set(names)]
 })
 
 const objectOptions = computed(() =>
@@ -192,19 +194,20 @@ const loadTrend = async () => {
     const params: Record<string, any> = {
       objectType: currentKind.value,
       granularity: 'month',
-      startDate: '2025-01-01',
-      endDate: '2026-12-31'
+      startDate: formatDate(range.value?.[0] || new Date(2026, 0, 1)),
+      endDate: DISPLAY_END_DATE_TEXT
     }
     if (currentKind.value === 'building') params.buildingId = id
     else params.enterpriseId = id
-    const rows = await api.getAnalysisTrend(params)
-    energy.value = rows.length ? rows : await api.getMonthlyEnergy()
+    energy.value = await api.getAnalysisTrend(params)
   } finally {
     loading.value = false
   }
 }
 
 const gradeColor = computed(() => (object.value.grade === 'D' ? '#ef4444' : object.value.grade === 'C' ? '#f59e0b' : '#20b486'))
+const disabledFutureDate = (value: Date) => value.getTime() > DISPLAY_END_DATE.getTime()
+const formatDate = (value: Date) => `${value.getFullYear()}-${`${value.getMonth() + 1}`.padStart(2, '0')}-01`
 
 const baseInfo = computed(() =>
   currentKind.value === 'building'
@@ -267,15 +270,7 @@ const profileMetrics = computed(() => {
 
 const trendRows = computed(() => {
   if (energy.value.length) return energy.value
-  const annualElectricity = Number(object.value.annualElectricity || 0)
-  const annualWater = Number(object.value.annualWater || 0)
-  if (!annualElectricity && !annualWater) return []
-  return Array.from({ length: 12 }, (_, index) => ({
-    month: `${index + 1}月`,
-    label: `${index + 1}月`,
-    electricity: Math.round((annualElectricity / 12) * (0.88 + index * 0.02)),
-    water: Math.round((annualWater / 12) * (0.9 + index * 0.015))
-  }))
+  return []
 })
 
 const electricityOption = computed(() => ({
@@ -297,7 +292,7 @@ const waterOption = computed(() => ({
 const energyStructureOption = computed(() => ({
   tooltip: { trigger: 'item' },
   legend: { right: 10, top: 'center', orient: 'vertical' },
-  series: [{ type: 'pie', radius: ['42%', '70%'], center: ['34%', '50%'], data: [{ name: '电力', value: 82.6 }, { name: '天然气', value: 9.3 }, { name: '热力', value: 6.1 }, { name: '柴油', value: 1.2 }, { name: '其他', value: 0.8 }] }]
+  series: [{ type: 'pie', radius: ['42%', '70%'], center: ['34%', '50%'], data: object.value.energyStructure || [] }]
 }))
 
 const alertOption = computed(() => ({
@@ -308,12 +303,7 @@ const alertOption = computed(() => ({
       type: 'pie',
       radius: ['42%', '70%'],
       center: ['34%', '50%'],
-      data: [
-        { name: '用电异常', value: 10 },
-        { name: '用水异常', value: 6 },
-        { name: '设备异常', value: 4 },
-        { name: '运行异常', value: 3 }
-      ]
+      data: object.value.alertDistribution || []
     }
   ],
   graphic: [{ type: 'text', left: '27%', top: '45%', style: { text: `${object.value.alertCount || 0} 个\n异常问题`, textAlign: 'center', fill: '#17325f', fontSize: 13, fontWeight: 700 } }]
@@ -326,43 +316,48 @@ const conclusions = computed(() => {
     type: item.severityCode === 'medium' ? 'warn' : 'good',
     text: item.content
   }))
-  return rows.length
-    ? rows
-    : [
-        { icon: 'CircleCheck', type: 'good', text: `${object.value.name || '当前对象'}总体能效较好，能效评分 ${object.value.score || 78} 分，仍有提升空间。` },
-        { icon: 'Warning', type: 'warn', text: object.value.conclusion || '夜间与周末用电占比相对偏高，建议加强非使用时段设备与照明管理。' }
-      ]
+  if (rows.length) return rows
+  return object.value.conclusion ? [{ icon: 'Warning', type: 'warn', text: object.value.conclusion }] : []
 })
 
-const suggestionCards = [
-  { name: '空调运行策略优化', desc: '优化空调启停时间与温度设定，实施分时分区运行策略。', energy: '142,560 kWh', rate: '11.4%', payback: '1.8 年', icon: 'Cpu', color: '#0b64d8' },
-  { name: '照明分区控制', desc: '增加照明分区与智能控制，结合自然采光与时段控制。', energy: '36,240 kWh', rate: '2.9%', payback: '1.2 年', icon: 'Opportunity', color: '#69bf3b' },
-  { name: '漏水排查与水表补点', desc: '排查暗漏点，补充水表计量，提升用水管理精细化。', energy: '1,968 m3', rate: '15.9%', payback: '0.9 年', icon: 'Watermelon', color: '#0ea5e9' }
-]
+const suggestionCards = computed(() =>
+  (object.value.suggestions || []).map((item: any, index: number) => ({
+    name: item.type || item.name,
+    desc: item.name,
+    energy: `${Number(item.estimatedSaving || 0).toLocaleString()} ${item.estimatedSavingUnit || 'kWh'}`,
+    rate: `${item.estimatedRate || 0}%`,
+    payback: `${item.paybackPeriod || 0} 年`,
+    icon: item.type?.includes('水') ? 'Watermelon' : index % 2 ? 'Opportunity' : 'Cpu',
+    color: item.type?.includes('水') ? '#0ea5e9' : index % 2 ? '#69bf3b' : '#0b64d8'
+  }))
+)
 </script>
 
 <style scoped>
 .profile-actions {
   display: grid;
-  grid-template-columns: 180px 130px 230px 300px auto;
+  grid-template-columns: minmax(180px, 1fr) 130px minmax(230px, 1.1fr) 300px auto;
   gap: 16px;
   align-items: center;
 }
 
 .profile-hero {
   display: grid;
-  grid-template-columns: 1.05fr 1fr;
+  grid-template-columns: minmax(0, 1.24fr) minmax(420px, 0.76fr);
   gap: 16px;
+  align-items: stretch;
 }
 
 .object-info {
   display: grid;
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: 220px minmax(0, 1fr);
   gap: 18px;
   margin-top: 16px;
+  align-items: start;
 }
 
 .object-photo {
+  height: 220px;
   overflow: hidden;
   border-radius: 8px;
   background: linear-gradient(180deg, #dbeeff, #f7fbff);
@@ -370,7 +365,7 @@ const suggestionCards = [
 
 .photo-building {
   position: relative;
-  height: 180px;
+  height: 220px;
   background: linear-gradient(180deg, #b8ddff 0 42%, #eef7ff 42% 100%);
 }
 
@@ -407,21 +402,27 @@ const suggestionCards = [
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   border-left: 1px solid var(--zk-border);
+  min-width: 0;
 }
 
 .object-fields div {
   display: grid;
-  grid-template-columns: 92px 1fr;
-  gap: 10px;
-  padding: 10px 14px;
+  grid-template-columns: 86px minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--zk-border);
   color: var(--zk-muted);
   font-size: 13px;
 }
 
 .object-fields strong {
+  min-width: 0;
   color: #17325f;
   font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .score-main {
@@ -494,16 +495,31 @@ const suggestionCards = [
 
 .conclusion-panel {
   display: grid;
-  gap: 14px;
+  gap: 12px;
+  align-content: start;
 }
 
 .conclusion-row {
   display: flex;
   align-items: flex-start;
   gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--zk-border);
+  border-radius: 8px;
+  background: #f8fbff;
   color: #33445f;
   font-size: 14px;
-  line-height: 1.8;
+  line-height: 1.65;
+}
+
+.conclusion-row .el-icon {
+  flex: 0 0 auto;
+  margin-top: 3px;
+}
+
+.conclusion-row span {
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .conclusion-row.good .el-icon {
