@@ -59,6 +59,7 @@ export const useUserStore = defineStore('user', {
       if (this.role === '系统管理员') return true
       const paths = this.menuPaths
       if (!paths.length) return true
+      if (path.startsWith('/basic/customers/')) return paths.includes('/basic/customers')
       if (path.startsWith('/data-analysis/alerts')) return paths.includes('/data-analysis/alerts') || paths.includes('/profile-analysis/alerts')
       if (path.startsWith('/report-analysis/results')) return paths.includes('/report-analysis/tasks')
       return paths.includes(path)

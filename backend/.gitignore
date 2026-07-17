@@ -2,3 +2,5 @@ target/
 .mvn/apache-maven-*/
 .mvn/*.tar.gz
 *.log
+src/main/resources/application-local.yml
+.env

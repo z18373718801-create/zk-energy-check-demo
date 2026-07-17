@@ -14,16 +14,20 @@
     add-text="新增建筑"
     resource="buildings"
     filter-in-table
+    view-mode="emit"
+    @view="goCustomerDetail"
     @refresh="load"
   />
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import ModuleListPage from '@/components/ModuleListPage.vue'
 import { api } from '@/services/api'
 const rows = ref<Record<string, any>[]>([])
 const summary = ref<any>({})
+const router = useRouter()
 const columns = [
   { prop: 'name', label: '建筑名称', width: 180 },
   { prop: 'customerName', label: '所属客户', width: 180 },
@@ -45,6 +49,10 @@ const load = async () => {
   const [rowData, summaryData] = await Promise.all([api.getBuildings(), api.getResourceSummary('buildings')])
   rows.value = rowData
   summary.value = summaryData
+}
+const goCustomerDetail = (row: Record<string, any>) => {
+  if (!row.customerId) return
+  router.push({ path: `/basic/customers/${row.customerId}`, query: { objectType: 'building', objectId: row.id } })
 }
 onMounted(load)
 </script>

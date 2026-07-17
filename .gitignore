@@ -64,3 +64,5 @@ desktop.ini
 # Local environment overrides
 .env.local
 .env.*.local
+backend/.env
+backend/src/main/resources/application-local.yml

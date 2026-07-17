@@ -201,24 +201,28 @@ public class MapService {
     }
 
     public List<Map<String, Object>> monthlyEnergy() {
+        String endMonth = latestDataMonth();
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                 "SELECT stat_month AS month, " +
                         "SUM(electricity) AS electricity, SUM(water) AS water, SUM(gas) AS gas, SUM(carbon) AS carbon " +
                         "FROM energy_monthly_stat WHERE deleted = 0 AND stat_month BETWEEN ? AND ? GROUP BY stat_month ORDER BY stat_month",
                 DISPLAY_START_MONTH,
-                DISPLAY_END_MONTH);
+                endMonth);
         return camelizeRows(rows);
     }
 
     public List<Map<String, Object>> hourlyEnergy() {
+        String endDate = latestDataDate();
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                 "SELECT DATE_FORMAT(stat_date, '%Y-%m-%d') AS time, " +
                         "SUM(electricity) AS electricity, SUM(water) AS water, SUM(gas) AS gas " +
                         "FROM energy_daily_stat WHERE deleted = 0 " +
-                        "AND stat_date <= '" + DISPLAY_END_DATE + "' " +
+                        "AND stat_date <= ? " +
                         "AND stat_date >= '" + DISPLAY_START_DATE + "' " +
-                        "AND stat_date >= DATE_SUB((SELECT MAX(stat_date) FROM energy_daily_stat WHERE deleted = 0 AND stat_date <= '" + DISPLAY_END_DATE + "'), INTERVAL 29 DAY) " +
-                        "GROUP BY stat_date ORDER BY stat_date");
+                        "AND stat_date >= DATE_SUB((SELECT MAX(stat_date) FROM energy_daily_stat WHERE deleted = 0 AND stat_date <= ?), INTERVAL 29 DAY) " +
+                        "GROUP BY stat_date ORDER BY stat_date",
+                endDate,
+                endDate);
         return camelizeRows(rows);
     }
 
@@ -244,12 +248,47 @@ public class MapService {
         result.put("enterprises", list("enterprise", "id"));
         result.put("suggestionCount", count("project_suggestion"));
         result.put("carbonTotal", latestMonthTotal("carbon"));
+        result.put("updateTime", latestDataDate());
         result.put("alertDistribution", grouped("SELECT type AS name, COUNT(*) AS value FROM (" +
                 "SELECT CASE alert_type_code WHEN 'electricity' THEN '用电异常' WHEN 'water' THEN '用水异常' WHEN 'building' THEN '建筑异常' WHEN 'enterprise' THEN '企业异常' ELSE alert_type_code END AS type " +
                 "FROM diagnosis_alert WHERE deleted = 0 AND (occurred_at IS NULL OR occurred_at <= '" + DISPLAY_END_DATETIME + "')) t GROUP BY type ORDER BY value DESC"));
         result.put("gradeDistribution", grouped("SELECT grade_code AS name, COUNT(*) AS value FROM energy_profile WHERE deleted = 0 AND (generated_at IS NULL OR generated_at <= '" + DISPLAY_END_DATETIME + "') GROUP BY grade_code ORDER BY grade_code"));
         result.put("buildingRank", energyRank("building"));
         result.put("enterpriseRank", energyRank("enterprise"));
+        return result;
+    }
+
+    public Map<String, Object> customerDetail(long customerId) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        Map<String, Object> customer = customers().stream()
+                .filter(row -> String.valueOf(customerId).equals(String.valueOf(row.get("id"))))
+                .findFirst()
+                .orElse(Map.of());
+        List<Map<String, Object>> customerBuildings = buildings().stream()
+                .filter(row -> String.valueOf(customerId).equals(String.valueOf(row.get("customerId"))))
+                .collect(Collectors.toList());
+        List<Map<String, Object>> customerEnterprises = enterprises().stream()
+                .filter(row -> String.valueOf(customerId).equals(String.valueOf(row.get("customerId"))))
+                .collect(Collectors.toList());
+        Set<String> buildingIds = customerBuildings.stream().map(row -> String.valueOf(row.get("id"))).collect(Collectors.toSet());
+        Set<String> enterpriseIds = customerEnterprises.stream().map(row -> String.valueOf(row.get("id"))).collect(Collectors.toSet());
+        List<Map<String, Object>> customerDevices = devices().stream()
+                .filter(row -> {
+                    String objectType = String.valueOf(row.get("objectType"));
+                    String objectId = String.valueOf(row.get("objectId"));
+                    return ("建筑".equals(objectType) || "building".equals(objectType)) && buildingIds.contains(objectId)
+                            || ("企业".equals(objectType) || "enterprise".equals(objectType)) && enterpriseIds.contains(objectId);
+                })
+                .collect(Collectors.toList());
+        Set<String> deviceIds = customerDevices.stream().map(row -> String.valueOf(row.get("id"))).collect(Collectors.toSet());
+        List<Map<String, Object>> customerMeasurePoints = measurePoints().stream()
+                .filter(row -> deviceIds.contains(String.valueOf(row.get("deviceId"))))
+                .collect(Collectors.toList());
+        result.put("customer", customer);
+        result.put("buildings", customerBuildings);
+        result.put("enterprises", customerEnterprises);
+        result.put("devices", customerDevices);
+        result.put("measurePoints", customerMeasurePoints);
         return result;
     }
 
@@ -614,6 +653,7 @@ public class MapService {
         String idColumn = "building".equals(objectType) ? "building_id" : "enterprise_id";
         String joinTable = "building".equals(objectType) ? "building" : "enterprise";
         String alias = "building".equals(objectType) ? "b" : "e";
+        String endMonth = latestDataMonth();
         return camelizeRows(jdbcTemplate.queryForList(
                 "SELECT " + alias + ".name AS name, COALESCE(SUM(s.electricity),0) AS value " +
                         "FROM energy_monthly_stat s JOIN " + joinTable + " " + alias + " ON " + alias + ".id = s." + idColumn + " " +
@@ -621,7 +661,7 @@ public class MapService {
                         "GROUP BY " + alias + ".id, " + alias + ".name ORDER BY value DESC LIMIT 10",
                 objectType,
                 DISPLAY_START_MONTH,
-                DISPLAY_END_MONTH));
+                endMonth));
     }
 
     private long countWhere(String table, String where) {
@@ -660,14 +700,31 @@ public class MapService {
     }
 
     private String latestMonthTotal(String column) {
+        String endMonth = latestDataMonth();
         BigDecimal value = jdbcTemplate.queryForObject(
                 "SELECT COALESCE(SUM(" + column + "), 0) FROM energy_monthly_stat " +
-                        "WHERE deleted = 0 AND stat_month = (SELECT MAX(stat_month) FROM energy_monthly_stat WHERE deleted = 0 AND stat_month <= '" + DISPLAY_END_MONTH + "')",
-                BigDecimal.class);
+                        "WHERE deleted = 0 AND stat_month = (SELECT MAX(stat_month) FROM energy_monthly_stat WHERE deleted = 0 AND stat_month <= ?)",
+                BigDecimal.class,
+                endMonth);
         if (value == null) {
             return "0";
         }
         return String.format("%,.0f", value.doubleValue());
+    }
+
+    private String latestDataDate() {
+        String value = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(DATE_FORMAT(MAX(latest_date), '%Y-%m-%d'), ?) FROM (" +
+                        "SELECT DATE(MAX(data_time)) AS latest_date FROM energy_data WHERE deleted = 0 " +
+                        "UNION ALL SELECT MAX(stat_date) AS latest_date FROM energy_daily_stat WHERE deleted = 0" +
+                        ") t",
+                String.class,
+                DISPLAY_END_DATE);
+        return StringUtils.hasText(value) ? value : DISPLAY_END_DATE;
+    }
+
+    private String latestDataMonth() {
+        return latestDataDate().substring(0, 7);
     }
 
     private String dictLabel(String dictTypeCode, String valueColumn) {

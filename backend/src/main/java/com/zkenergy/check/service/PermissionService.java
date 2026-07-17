@@ -106,7 +106,7 @@ public class PermissionService {
             return matchesAny(requestPath,
                     "/api/dashboard", "/api/customers", "/api/buildings", "/api/enterprises",
                     "/api/analysis", "/api/alerts", "/api/reports", "/api/project-suggestions",
-                    "/api/export", "/api/exports");
+                    "/api/ai", "/api/export", "/api/exports");
         }
         if ("能效工程师".equals(roleName)) {
             return matchesAny(requestPath,

@@ -8,11 +8,13 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 public class AnalysisService {
@@ -103,7 +105,8 @@ public class AnalysisService {
             sql = "SELECT CONCAT(CAST(SUBSTRING(stat_month, 6, 2) AS UNSIGNED), '月') AS label, stat_month AS month, SUM(electricity) AS electricity, SUM(water) AS water, SUM(gas) AS gas, SUM(carbon) AS carbon " +
                     "FROM energy_monthly_stat WHERE deleted = 0 " + where + " GROUP BY stat_month ORDER BY stat_month";
         }
-        return jdbcTemplate.queryForList(sql, args.toArray());
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, args.toArray());
+        return "month".equals(granularity) ? fillMonthlyRows(filters, rows) : rows;
     }
 
     public List<Map<String, Object>> top(Map<String, String> filters) {
@@ -181,8 +184,33 @@ public class AnalysisService {
         where.append(" AND stat_month >= ?");
         args.add(StringUtils.hasText(start) ? (start.length() >= 7 ? start.substring(0, 7) : start) : DISPLAY_START_MONTH);
         where.append(" AND stat_month <= ?");
-        args.add(end.length() >= 7 ? end.substring(0, 7) : DISPLAY_END_MONTH);
+        args.add(end.length() >= 7 ? end.substring(0, 7) : latestDataMonth());
         return where.toString();
+    }
+
+    private List<Map<String, Object>> fillMonthlyRows(Map<String, String> filters, List<Map<String, Object>> rows) {
+        Map<String, Map<String, Object>> rowByMonth = rows.stream()
+                .filter(row -> row.get("month") != null)
+                .collect(Collectors.toMap(row -> String.valueOf(row.get("month")), row -> row, (left, right) -> left, LinkedHashMap::new));
+        String start = filters.get("startDate");
+        YearMonth startMonth = YearMonth.parse(StringUtils.hasText(start) ? start.substring(0, 7) : DISPLAY_START_MONTH);
+        YearMonth endMonth = YearMonth.parse(clippedEndDate(filters).substring(0, 7));
+        List<Map<String, Object>> filled = new ArrayList<>();
+        for (YearMonth cursor = startMonth; !cursor.isAfter(endMonth); cursor = cursor.plusMonths(1)) {
+            String month = cursor.toString();
+            Map<String, Object> row = rowByMonth.get(month);
+            if (row == null) {
+                row = new LinkedHashMap<>();
+                row.put("label", cursor.getMonthValue() + "月");
+                row.put("month", month);
+                row.put("electricity", BigDecimal.ZERO);
+                row.put("water", BigDecimal.ZERO);
+                row.put("gas", BigDecimal.ZERO);
+                row.put("carbon", BigDecimal.ZERO);
+            }
+            filled.add(row);
+        }
+        return filled;
     }
 
     private String dailyWhere(Map<String, String> filters, List<Object> args) {
@@ -258,17 +286,31 @@ public class AnalysisService {
         if (!StringUtils.hasText(filters.get("enterpriseId"))) {
             return BigDecimal.ZERO;
         }
-        BigDecimal value = queryDecimal("SELECT COALESCE(SUM(output_value), 0) FROM enterprise_production_data WHERE enterprise_id = ? AND deleted = 0 AND stat_month <= ?", Long.parseLong(filters.get("enterpriseId")), DISPLAY_END_MONTH);
+        String endMonth = clippedEndDate(filters).substring(0, 7);
+        BigDecimal value = queryDecimal("SELECT COALESCE(SUM(output_value), 0) FROM enterprise_production_data WHERE enterprise_id = ? AND deleted = 0 AND stat_month <= ?", Long.parseLong(filters.get("enterpriseId")), endMonth);
         return value.signum() > 0 ? value : queryDecimal("SELECT COALESCE(output_value, 0) FROM enterprise WHERE id = ?", Long.parseLong(filters.get("enterpriseId")));
     }
 
     private String clippedEndDate(Map<String, String> filters) {
         String end = filters.get("endDate");
         if (!StringUtils.hasText(end)) {
-            return DISPLAY_END_DATE.toString();
+            return latestDataDate().toString();
         }
-        LocalDate value = LocalDate.parse(end.length() >= 10 ? end.substring(0, 10) : end + "-01");
-        return value.isAfter(DISPLAY_END_DATE) ? DISPLAY_END_DATE.toString() : value.toString();
+        return LocalDate.parse(end.length() >= 10 ? end.substring(0, 10) : end + "-01").toString();
+    }
+
+    private LocalDate latestDataDate() {
+        java.sql.Date value = jdbcTemplate.queryForObject(
+                "SELECT MAX(latest_date) FROM (" +
+                        "SELECT DATE(MAX(data_time)) AS latest_date FROM energy_data WHERE deleted = 0 " +
+                        "UNION ALL SELECT MAX(stat_date) AS latest_date FROM energy_daily_stat WHERE deleted = 0" +
+                        ") t",
+                java.sql.Date.class);
+        return value == null ? DISPLAY_END_DATE : value.toLocalDate();
+    }
+
+    private String latestDataMonth() {
+        return latestDataDate().format(DateTimeFormatter.ofPattern("yyyy-MM"));
     }
 
     private BigDecimal queryDecimal(String sql, Object... args) {

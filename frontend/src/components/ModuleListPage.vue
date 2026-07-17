@@ -152,6 +152,8 @@ const props = withDefaults(
     addText?: string
     resource?: string
     filterInTable?: boolean
+    viewMode?: 'dialog' | 'emit'
+    editMode?: 'dialog' | 'emit'
   }>(),
   {
     overviewTitle: '模块概览',
@@ -160,12 +162,17 @@ const props = withDefaults(
     tableTitle: '数据明细',
     addText: '新增',
     resource: '',
-    filterInTable: false
+    filterInTable: false,
+    viewMode: 'dialog',
+    editMode: 'dialog'
   }
 )
 
 const emit = defineEmits<{
   refresh: []
+  view: [row: Record<string, any>]
+  edit: [row: Record<string, any>]
+  saved: [row: Record<string, any>, mode: 'create' | 'edit']
 }>()
 
 const dialogVisible = ref(false)
@@ -211,6 +218,14 @@ const openCreate = () => {
 }
 
 const openDetail = (row: Record<string, any>, mode: 'edit' | 'view' = 'view') => {
+  if (mode === 'view' && props.viewMode === 'emit') {
+    emit('view', row)
+    return
+  }
+  if (mode === 'edit' && props.editMode === 'emit') {
+    emit('edit', row)
+    return
+  }
   activeRow.value = row
   dialogMode.value = mode
   syncForm(row)
@@ -223,14 +238,16 @@ const handleSave = async () => {
     ElMessage.info('当前模块暂未配置保存接口')
     return
   }
+  let savedRow: Record<string, any> = {}
   if (dialogMode.value === 'edit' && activeRow.value?.id) {
-    await api.updateResource(props.resource, Number(activeRow.value.id), formModel)
+    savedRow = await api.updateResource(props.resource, Number(activeRow.value.id), formModel)
     ElMessage.success('已保存修改')
   } else {
-    await api.createResource(props.resource, formModel)
+    savedRow = await api.createResource(props.resource, formModel)
     ElMessage.success('已新增记录')
   }
   dialogVisible.value = false
+  emit('saved', savedRow, dialogMode.value === 'edit' ? 'edit' : 'create')
   emit('refresh')
 }
 
