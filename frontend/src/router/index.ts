@@ -2,7 +2,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 
 export const menuRoutes: RouteRecordRaw[] = [
-  { path: '/dashboard', name: 'Dashboard', component: () => import('@/views/Dashboard.vue'), meta: { title: '首页驾驶舱', icon: 'DataBoard' } },
+  { path: '/dashboard', name: 'Dashboard', component: () => import('@/views/Dashboard.vue'), meta: { title: '首页', icon: 'DataBoard' } },
   {
     path: '/basic',
     name: 'BasicArchives',
@@ -12,7 +12,8 @@ export const menuRoutes: RouteRecordRaw[] = [
       { path: 'customers', name: 'Customers', component: () => import('@/views/object/Customers.vue'), meta: { title: '客户管理' } },
       { path: 'buildings', name: 'Buildings', component: () => import('@/views/object/Buildings.vue'), meta: { title: '建筑管理' } },
       { path: 'enterprises', name: 'Enterprises', component: () => import('@/views/object/Enterprises.vue'), meta: { title: '企业管理' } },
-      { path: 'devices-points', name: 'DevicesAndPoints', component: () => import('@/views/data/DevicesAndPoints.vue'), meta: { title: '设备与测点' } }
+      { path: 'devices-points', name: 'DevicesAndPoints', component: () => import('@/views/data/DevicesAndPoints.vue'), meta: { title: '设备与测点' } },
+      { path: 'data-import', name: 'DataImport', component: () => import('@/views/data/DataImport.vue'), meta: { title: '数据导入' } }
     ]
   },
   {
@@ -23,19 +24,11 @@ export const menuRoutes: RouteRecordRaw[] = [
     children: [
       { path: 'electricity', name: 'ElectricityAnalysis', component: () => import('@/views/analysis/Electricity.vue'), meta: { title: '用电分析' } },
       { path: 'water', name: 'WaterAnalysis', component: () => import('@/views/analysis/Water.vue'), meta: { title: '用水分析' } },
-      { path: 'energy', name: 'EnergyAnalysis', component: () => import('@/views/analysis/Energy.vue'), meta: { title: '综合能耗分析' } }
+      { path: 'energy', name: 'EnergyAnalysis', component: () => import('@/views/analysis/Energy.vue'), meta: { title: '综合能耗分析' } },
+      { path: 'alerts', name: 'Alerts', component: () => import('@/views/check/Alerts.vue'), meta: { title: '异常问题清单' } }
     ]
   },
-  {
-    path: '/profile-analysis',
-    name: 'ProfileAnalysis',
-    redirect: '/profile-analysis/alerts',
-    meta: { title: '画像分析', icon: 'Histogram' },
-    children: [
-      { path: 'alerts', name: 'Alerts', component: () => import('@/views/check/Alerts.vue'), meta: { title: '异常问题清单' } },
-      { path: 'energy-profile', name: 'EnergyProfile', component: () => import('@/views/profile/EnergyProfile.vue'), meta: { title: '能源画像' } }
-    ]
-  },
+  { path: '/profile-analysis/energy-profile', name: 'EnergyProfile', component: () => import('@/views/profile/EnergyProfile.vue'), meta: { title: '画像分析', icon: 'Histogram' } },
   {
     path: '/report-analysis',
     name: 'ReportAnalysis',
@@ -43,6 +36,7 @@ export const menuRoutes: RouteRecordRaw[] = [
     meta: { title: '报告分析', icon: 'Document' },
     children: [
       { path: 'tasks', name: 'CheckTasks', component: () => import('@/views/check/Tasks.vue'), meta: { title: '体检任务' } },
+      { path: 'results', name: 'CheckResults', component: () => import('@/views/check/Results.vue'), meta: { title: '体检结果' } },
       { path: 'reports', name: 'CheckReports', component: () => import('@/views/report/CheckReports.vue'), meta: { title: '体检报告' } },
       { path: 'suggestions', name: 'SuggestionList', component: () => import('@/views/suggestion/SuggestionList.vue'), meta: { title: '项目建议清单' } }
     ]
@@ -68,16 +62,18 @@ const legacyRoutes: RouteRecordRaw[] = [
   { path: '/data/devices', redirect: '/basic/devices-points' },
   { path: '/data/measure-points', redirect: '/basic/devices-points' },
   { path: '/data/points', redirect: '/basic/devices-points' },
-  { path: '/data/import', redirect: '/basic/devices-points?tab=import' },
-  { path: '/data/quality', redirect: '/basic/devices-points?tab=import' },
-  { path: '/data-analysis/import', redirect: '/basic/devices-points?tab=import' },
-  { path: '/data-analysis/quality', redirect: '/basic/devices-points?tab=import' },
+  { path: '/data/import', redirect: '/basic/data-import' },
+  { path: '/data/quality', redirect: '/basic/data-import' },
+  { path: '/data-analysis/import', redirect: '/basic/data-import' },
+  { path: '/data-analysis/quality', redirect: '/basic/data-import' },
   { path: '/analysis/electricity', redirect: '/data-analysis/electricity' },
   { path: '/analysis/water', redirect: '/data-analysis/water' },
   { path: '/analysis/energy', redirect: '/data-analysis/energy' },
   { path: '/check/tasks', redirect: '/report-analysis/tasks' },
-  { path: '/check/results', redirect: '/report-analysis/tasks' },
-  { path: '/check/alerts', redirect: '/profile-analysis/alerts' },
+  { path: '/check/results', redirect: '/report-analysis/results' },
+  { path: '/check/alerts', redirect: '/data-analysis/alerts' },
+  { path: '/profile-analysis', redirect: '/profile-analysis/energy-profile' },
+  { path: '/profile-analysis/alerts', redirect: '/data-analysis/alerts' },
   { path: '/profile-analysis/buildings', redirect: '/profile-analysis/energy-profile' },
   { path: '/profile-analysis/building', redirect: '/profile-analysis/energy-profile' },
   { path: '/profile-analysis/enterprises', redirect: '/profile-analysis/energy-profile' },
@@ -115,6 +111,7 @@ router.beforeEach((to) => {
   const user = useUserStore()
   if (to.path !== '/login' && !user.isLoggedIn) return '/login'
   if (to.path === '/login' && user.isLoggedIn) return '/dashboard'
+  if (to.path !== '/login' && user.isLoggedIn && !user.canAccess(to.path)) return user.firstVisiblePath
 })
 
 export default router

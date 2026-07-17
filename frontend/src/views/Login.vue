@@ -1,50 +1,122 @@
 <template>
   <div class="login-page">
     <section class="hero">
-      <div class="hero-logo">ZK</div>
-      <h1>振坤 AI 能效体检系统</h1>
-      <p>建档、导数、分析、诊断、画像、报告、项目建议的一体化试点平台</p>
+      <div class="hero-logo">能效</div>
+      <h1>振坤AI能效体检系统</h1>
+      <p>建档、导数、分析、诊断、画像、报告、项目建议的一体化业务平台</p>
     </section>
     <section class="login-card">
-      <h2>系统登录</h2>
-      <p>静态演示账号可直接登录</p>
-      <el-form @submit.prevent>
-        <el-form-item>
-          <el-input v-model="username" size="large" placeholder="用户名" />
-        </el-form-item>
-        <el-form-item>
-          <el-input v-model="password" size="large" type="password" placeholder="密码" show-password />
-        </el-form-item>
-        <el-form-item>
-          <el-checkbox v-model="remember">记住登录状态</el-checkbox>
-        </el-form-item>
-        <el-button type="primary" size="large" class="login-button" :loading="loading" @click="submit">登录系统</el-button>
-      </el-form>
-      <div class="demo-users">
-        <span>管理员：admin / 123456</span>
-        <span>工程师：engineer / 123456</span>
-      </div>
+      <h2>{{ activeTab === 'login' ? '系统登录' : '账号注册' }}</h2>
+      <p>{{ activeTab === 'login' ? '请输入账号和密码登录系统' : '填写基础信息后即可进入系统' }}</p>
+      <el-tabs v-model="activeTab" stretch>
+        <el-tab-pane label="登录" name="login">
+          <el-form @submit.prevent>
+            <el-form-item>
+              <el-input v-model="username" size="large" placeholder="用户名" />
+            </el-form-item>
+            <el-form-item>
+              <el-input v-model="password" size="large" type="password" placeholder="密码" show-password />
+            </el-form-item>
+            <el-form-item>
+              <el-checkbox v-model="remember">记住登录状态</el-checkbox>
+            </el-form-item>
+            <el-button type="primary" size="large" class="login-button" :loading="loading" @click="submit">登录系统</el-button>
+          </el-form>
+        </el-tab-pane>
+        <el-tab-pane label="注册" name="register">
+          <el-form @submit.prevent>
+            <el-form-item>
+              <el-input v-model="registerForm.realName" size="large" placeholder="姓名" />
+            </el-form-item>
+            <el-form-item>
+              <el-input v-model="registerForm.username" size="large" placeholder="用户名" />
+            </el-form-item>
+            <el-form-item>
+              <el-input v-model="registerForm.password" size="large" type="password" placeholder="密码" show-password />
+            </el-form-item>
+            <el-form-item>
+              <el-input v-model="registerForm.confirmPassword" size="large" type="password" placeholder="确认密码" show-password />
+            </el-form-item>
+            <el-form-item>
+              <el-select v-model="registerForm.role" size="large" placeholder="角色">
+                <el-option label="系统管理员" value="系统管理员" />
+                <el-option label="项目经理" value="项目经理" />
+                <el-option label="能效工程师" value="能效工程师" />
+              </el-select>
+            </el-form-item>
+            <el-form-item>
+              <el-input v-model="registerForm.phone" size="large" placeholder="手机号" />
+            </el-form-item>
+            <el-form-item>
+              <el-input v-model="registerForm.email" size="large" placeholder="邮箱" />
+            </el-form-item>
+            <el-button type="primary" size="large" class="login-button" :loading="registering" @click="submitRegister">注册并进入系统</el-button>
+          </el-form>
+        </el-tab-pane>
+      </el-tabs>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ElMessage } from 'element-plus'
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 
-const username = ref('admin')
-const password = ref('123456')
+const activeTab = ref('login')
+const username = ref('')
+const password = ref('')
 const remember = ref(true)
 const loading = ref(false)
+const registering = ref(false)
+const registerForm = ref({
+  realName: '',
+  username: '',
+  password: '',
+  confirmPassword: '',
+  role: '能效工程师',
+  phone: '',
+  email: ''
+})
 const router = useRouter()
 const user = useUserStore()
 
 const submit = async () => {
-  loading.value = true
-  await user.login(username.value, password.value)
-  loading.value = false
-  router.push('/dashboard')
+  try {
+    loading.value = true
+    await user.login(username.value, password.value)
+    router.push('/dashboard')
+  } catch {
+    ElMessage.error('账号或密码错误')
+  } finally {
+    loading.value = false
+  }
+}
+
+const submitRegister = async () => {
+  if (!registerForm.value.username.trim()) {
+    ElMessage.warning('请填写用户名')
+    return
+  }
+  if (!registerForm.value.password) {
+    ElMessage.warning('请填写密码')
+    return
+  }
+  if (registerForm.value.password !== registerForm.value.confirmPassword) {
+    ElMessage.warning('两次输入的密码不一致')
+    return
+  }
+  try {
+    registering.value = true
+    await user.register(registerForm.value)
+    ElMessage.success('注册成功')
+    router.push('/dashboard')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '注册失败')
+  } finally {
+    registering.value = false
+  }
 }
 </script>
 
@@ -110,16 +182,16 @@ h1 {
   color: var(--zk-muted);
 }
 
-.login-button {
+.login-card :deep(.el-tabs__header) {
+  margin-bottom: 22px;
+}
+
+.login-card :deep(.el-select) {
   width: 100%;
 }
 
-.demo-users {
-  display: grid;
-  gap: 8px;
-  margin-top: 24px;
-  color: var(--zk-muted);
-  font-size: 12px;
+.login-button {
+  width: 100%;
 }
 
 @media (max-width: 900px) {

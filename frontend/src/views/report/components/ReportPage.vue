@@ -3,106 +3,56 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">{{ title }}</h1>
+        <div class="page-subtitle">统一管理体检报告，支持检索、预览、编辑结论和下载</div>
       </div>
       <div class="report-actions">
-        <el-button type="primary" :icon="FullScreen">在线预览</el-button>
-        <el-button :icon="Edit">编辑结论</el-button>
-        <el-button :icon="Document">导出 PDF</el-button>
-        <el-button :icon="Download">下载报告</el-button>
+        <el-button :icon="Edit" :disabled="!active?.id" @click="editConclusion">编辑结论</el-button>
+        <el-button :icon="Document" :disabled="!active?.id" @click="previewReport">打开 PDF</el-button>
+        <el-button type="primary" :icon="Download" :disabled="!active?.id" @click="downloadReport">下载报告</el-button>
       </div>
     </div>
 
     <div class="report-workbench">
-      <div class="report-left">
-        <div class="panel panel-body filter-panel">
-          <h3 class="panel-title">筛选条件</h3>
-          <el-form label-position="top">
-            <el-form-item label="客户名称">
-              <el-input v-model="keyword" placeholder="请输入客户名称" :suffix-icon="Search" />
-            </el-form-item>
-            <el-form-item label="报告类型">
-              <el-select v-model="selectedType" placeholder="全部类型">
-                <el-option label="全部类型" value="全部类型" />
-                <el-option label="建筑体检报告" value="建筑体检报告" />
-                <el-option label="企业体检报告" value="企业体检报告" />
-                <el-option label="月度能源简报" value="月度能源简报" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="体检日期">
-              <el-date-picker v-model="dateRange" type="daterange" start-placeholder="开始日期" end-placeholder="结束日期" />
-            </el-form-item>
-            <el-form-item label="状态">
-              <el-select v-model="status" placeholder="全部状态">
-                <el-option label="全部状态" value="全部状态" />
-                <el-option label="已完成" value="可下载" />
-                <el-option label="处理中" value="待复核" />
-              </el-select>
-            </el-form-item>
-            <div class="filter-buttons">
-              <el-button>重置</el-button>
-              <el-button type="primary">查询</el-button>
-            </div>
-          </el-form>
-        </div>
-
-        <div class="panel panel-body report-list">
-          <h3 class="panel-title">报告列表（共 {{ filtered.length }} 份）</h3>
-          <div v-for="report in pagedReports" :key="report.id" class="report-row" :class="{ active: active?.id === report.id }" @click="active = report">
-            <strong>{{ report.name }} v1.0</strong>
-            <span>{{ report.objectName }}</span>
-            <small>{{ report.createdAt }}</small>
-            <el-tag :type="report.status === '可下载' ? 'success' : 'warning'">{{ report.status === '可下载' ? '已完成' : '处理中' }}</el-tag>
+      <div class="panel panel-body report-list">
+        <div class="section-head list-head">
+          <div>
+            <h3 class="panel-title">报告列表</h3>
+            <div class="panel-subtitle">共 {{ filtered.length }} 份报告</div>
           </div>
-          <el-pagination v-model:current-page="currentPage" small background layout="prev, pager, next" :total="filtered.length" :page-size="pageSize" />
         </div>
+        <div class="report-filter">
+          <el-input v-model="keyword" placeholder="请输入报告名称、对象名称、报告类型、编号等关键词" clearable :suffix-icon="Search" />
+          <div>
+            <el-button type="primary" @click="handleSearch">查询</el-button>
+            <el-button @click="resetSearch">重置</el-button>
+          </div>
+        </div>
+        <div class="report-rows">
+          <div v-for="report in pagedReports" :key="report.id" class="report-row" :class="{ active: active?.id === report.id }" @click="setActive(report)">
+            <strong>{{ report.name }}</strong>
+            <span>{{ report.objectName || '未填写对象' }}</span>
+            <small>{{ report.reportNo || '未生成编号' }} · {{ report.createdAt || '未生成日期' }}</small>
+            <div class="row-tags">
+              <el-tag>{{ report.type || '体检报告' }}</el-tag>
+              <el-tag :type="report.status === '可下载' ? 'success' : 'warning'">{{ report.status === '可下载' ? '已完成' : '处理中' }}</el-tag>
+            </div>
+          </div>
+        </div>
+        <el-empty v-if="!filtered.length" description="暂无报告" />
+        <el-pagination v-model:current-page="currentPage" small background layout="prev, pager, next" :total="filtered.length" :page-size="pageSize" />
       </div>
 
       <div class="panel panel-body report-preview">
         <div class="section-head">
-          <h3 class="panel-title">报告预览</h3>
-          <el-button link :icon="FullScreen">全屏</el-button>
-        </div>
-        <div class="report-paper">
-          <div class="report-logo">
-            <span><el-icon><Lightning /></el-icon></span>
-            <strong>振坤科技</strong>
-            <small>ZHENKUN TECHNOLOGY</small>
+          <div>
+            <h3 class="panel-title">报告预览</h3>
+            <div class="panel-subtitle">{{ active?.name || '请选择报告' }}</div>
           </div>
-          <div class="report-no">报告编号：{{ active?.reportNo || 'ZK-20250515-001' }}</div>
-          <h2>{{ title }}</h2>
-          <h3>{{ active?.objectName || '振坤智慧产业园 A区' }}</h3>
-          <div class="paper-hero"></div>
-          <dl>
-            <dt>体检日期：</dt><dd>2025-05-15</dd>
-            <dt>报告版本：</dt><dd>v1.0</dd>
-            <dt>编制单位：</dt><dd>振坤科技</dd>
-            <dt>编制工程师：</dt><dd>{{ active?.engineer || '张工' }}</dd>
-          </dl>
-          <p>{{ active?.conclusion || '让每一栋建筑都更高效、更低碳' }}</p>
+          <el-button link :icon="FullScreen" :disabled="!pdfUrl" @click="previewReport">全屏</el-button>
         </div>
-        <div class="thumb-list">
-          <div v-for="item in activeSections.slice(0, 5)" :key="item" class="thumb">{{ item }}</div>
-        </div>
-      </div>
-
-      <div class="report-right">
-        <div class="panel panel-body">
-          <h3 class="panel-title">报告属性</h3>
-          <div class="property-list">
-            <span>客户名称</span><strong>振坤科技有限公司</strong>
-            <span>工程师</span><strong>{{ active?.engineer || '张工' }}</strong>
-            <span>体检日期</span><strong>2025-05-15</strong>
-            <span>版本号</span><strong>v1.0</strong>
-            <span>Logo</span><strong class="mini-logo"><el-icon><Lightning /></el-icon>振坤科技</strong>
-          </div>
-        </div>
-        <div class="panel panel-body">
-          <h3 class="panel-title">报告结构</h3>
-          <div class="section-list">
-            <div v-for="(item, index) in activeSections" :key="item" :class="{ active: index === 0 }">
-              <span>{{ index + 1 }}</span>{{ item }}
-            </div>
-          </div>
+        <div v-loading="pdfLoading" class="pdf-preview">
+          <iframe v-if="pdfUrl" :src="pdfUrl" title="报告 PDF 预览"></iframe>
+          <el-empty v-else description="请选择报告后预览 PDF" />
         </div>
       </div>
     </div>
@@ -110,106 +60,211 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { Document, Download, Edit, FullScreen, Lightning, Search } from '@element-plus/icons-vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Document, Download, Edit, FullScreen, Search } from '@element-plus/icons-vue'
+import { useRoute } from 'vue-router'
 import { api } from '@/services/api'
 
 const props = defineProps<{ title: string; type: string }>()
+const route = useRoute()
 const rows = ref<any[]>([])
 const active = ref<any>()
 const keyword = ref('')
-const selectedType = ref('全部类型')
-const status = ref('全部状态')
-const dateRange = ref('')
 const currentPage = ref(1)
-const pageSize = 4
-
-const reportSections = ['封面', '体检对象说明', '数据质量评价', '能源消费总览', '用电趋势分析', '用水趋势分析', '单位面积能耗分析', '夜间与周末异常分析', '异常问题清单', '建筑能效评分', '节能处方', '推荐项目', '后续服务建议']
-const activeSections = computed(() => {
-  const sections = Array.isArray(active.value?.sections) ? active.value.sections.map((item: any) => item.title).filter(Boolean) : []
-  return sections.length ? sections : reportSections
-})
+const pdfUrl = ref('')
+const pdfLoading = ref(false)
+const pageSize = 8
 
 onMounted(async () => {
   rows.value = await api.getReports()
-  active.value = filtered.value[0] || rows.value[0]
+  applyRouteKeyword()
+  await setActive(findRouteReport() || filtered.value[0] || rows.value[0])
 })
 
-const filtered = computed(() => {
-  const targetType = props.type === '月度能源简报' ? selectedType.value : props.type
-  return rows.value.filter((row) => {
-    const typeOk = targetType === '全部类型' || row.type === targetType
-    const statusOk = status.value === '全部状态' || row.status === status.value
-    const keywordOk = !keyword.value || row.name.includes(keyword.value) || row.objectName.includes(keyword.value)
-    return typeOk && statusOk && keywordOk
-  })
+onBeforeUnmount(() => {
+  revokePdfUrl()
 })
+
+const filtered = computed(() =>
+  rows.value.filter((row) => {
+    const typeOk = props.type === '全部类型' || row.type === props.type
+    const keywordText = keyword.value.trim().toLowerCase()
+    const searchText = `${row.name || ''}${row.objectName || ''}${row.reportNo || ''}${row.type || ''}${row.status || ''}${row.createdAt || ''}`.toLowerCase()
+    return typeOk && (!keywordText || searchText.includes(keywordText))
+  })
+)
 
 const pagedReports = computed(() => {
   const start = (currentPage.value - 1) * pageSize
   return filtered.value.slice(start, start + pageSize)
 })
 
-watch([filtered, currentPage], () => {
+watch(filtered, () => {
   const maxPage = Math.max(1, Math.ceil(filtered.value.length / pageSize))
   if (currentPage.value > maxPage) {
     currentPage.value = maxPage
     return
   }
   if (!filtered.value.some((row) => row.id === active.value?.id)) {
-    active.value = pagedReports.value[0] || filtered.value[0] || rows.value[0]
+    setActive(pagedReports.value[0] || filtered.value[0] || rows.value[0])
   }
 })
 
-watch([keyword, selectedType, status], () => {
+watch(keyword, () => {
   currentPage.value = 1
 })
+
+watch(
+  () => [route.query.reportId, route.query.objectName, rows.value.length, props.type],
+  async () => {
+    applyRouteKeyword()
+    const report = findRouteReport()
+    if (report && report.id !== active.value?.id) await setActive(report)
+  }
+)
+
+const applyRouteKeyword = () => {
+  const objectName = String(route.query.objectName || '')
+  if (objectName) keyword.value = objectName
+}
+
+const findRouteReport = () => {
+  const reportId = Number(route.query.reportId || 0)
+  const objectName = String(route.query.objectName || '')
+  if (reportId) {
+    const report = rows.value.find((row) => Number(row.id) === reportId && (props.type === '全部类型' || row.type === props.type))
+    if (report) return report
+  }
+  if (objectName) {
+    const report = rows.value.find((row) => row.objectName === objectName && (props.type === '全部类型' || row.type === props.type))
+    if (report) return report
+  }
+  return undefined
+}
+
+const moveToReportPage = (report: any) => {
+  const index = filtered.value.findIndex((row) => row.id === report.id)
+  if (index >= 0) currentPage.value = Math.floor(index / pageSize) + 1
+}
+
+const revokePdfUrl = () => {
+  if (pdfUrl.value) URL.revokeObjectURL(pdfUrl.value)
+  pdfUrl.value = ''
+}
+
+const loadPdfPreview = async (reportId: number) => {
+  pdfLoading.value = true
+  revokePdfUrl()
+  try {
+    const blob = await api.getReportPdfBlob(reportId)
+    pdfUrl.value = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }))
+  } finally {
+    pdfLoading.value = false
+  }
+}
+
+const setActive = async (report: any) => {
+  if (!report) {
+    active.value = undefined
+    revokePdfUrl()
+    return
+  }
+  moveToReportPage(report)
+  active.value = report
+  try {
+    active.value = { ...report, ...(await api.getReport(Number(report.id))) }
+  } catch {
+    active.value = report
+  }
+  await loadPdfPreview(Number(report.id))
+}
+
+const previewReport = () => {
+  if (!pdfUrl.value) return
+  window.open(pdfUrl.value, '_blank', 'noopener,noreferrer')
+}
+
+const editConclusion = async () => {
+  if (!active.value?.id) return
+  const result = await ElMessageBox.prompt('请输入报告结论', '编辑结论', {
+    inputType: 'textarea',
+    inputValue: active.value.conclusion || '',
+    confirmButtonText: '保存',
+    cancelButtonText: '取消'
+  })
+  await api.updateReportConclusion(Number(active.value.id), result.value)
+  active.value.conclusion = result.value
+  await loadPdfPreview(Number(active.value.id))
+  ElMessage.success('报告结论已保存')
+}
+
+const downloadReport = async () => {
+  if (!active.value?.id) return
+  await api.downloadReport(Number(active.value.id), `${active.value.name || '体检报告'}.pdf`)
+  ElMessage.success('报告已下载')
+}
+
+const handleSearch = () => {
+  ElMessage.success(`已筛选出 ${filtered.value.length} 份报告`)
+}
+
+const resetSearch = () => {
+  keyword.value = ''
+}
 </script>
 
 <style scoped>
 .report-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
 .report-workbench {
   display: grid;
-  grid-template-columns: 410px minmax(420px, 1fr) 250px;
+  grid-template-columns: 430px minmax(520px, 1fr);
   gap: 16px;
   align-items: start;
 }
 
-.report-left,
-.report-right {
+.report-list {
+  min-height: 760px;
   display: grid;
-  gap: 14px;
+  gap: 12px;
+  align-content: start;
 }
 
-.filter-panel :deep(.el-form-item) {
-  margin-bottom: 13px;
+.list-head {
+  align-items: flex-start;
 }
 
-.filter-buttons {
+.report-filter {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #edf1f7;
+}
+
+.report-filter > div {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
 }
 
-.report-list {
+.report-rows {
   display: grid;
   gap: 10px;
-  align-content: start;
 }
 
 .report-row {
-  position: relative;
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 5px 10px;
-  padding: 12px;
+  gap: 6px;
+  padding: 13px;
   border: 1px solid var(--zk-border);
   border-radius: 8px;
   cursor: pointer;
+  background: #fff;
 }
 
 .report-row.active {
@@ -217,15 +272,10 @@ watch([keyword, selectedType, status], () => {
   background: var(--zk-primary-soft);
 }
 
-.report-row strong,
-.report-row span,
-.report-row small {
-  grid-column: 1;
-}
-
 .report-row strong {
   color: #17325f;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 1.45;
 }
 
 .report-row span,
@@ -234,10 +284,11 @@ watch([keyword, selectedType, status], () => {
   font-size: 12px;
 }
 
-.report-row .el-tag {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: center;
+.row-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
 }
 
 .report-list :deep(.el-pagination) {
@@ -247,185 +298,43 @@ watch([keyword, selectedType, status], () => {
 
 .report-preview {
   min-height: 760px;
-}
-
-.report-paper {
-  position: relative;
-  min-height: 650px;
-  padding: 44px 56px;
-  border: 1px solid var(--zk-border);
-  background: #fff;
-  box-shadow: inset 0 0 0 1px #eef3fb;
-  overflow: hidden;
-  text-align: center;
-}
-
-.report-logo {
-  position: absolute;
-  left: 44px;
-  top: 34px;
   display: grid;
-  grid-template-columns: 34px auto;
-  grid-template-rows: auto auto;
-  gap: 0 8px;
-  text-align: left;
-}
-
-.report-logo span {
-  grid-row: span 2;
-  display: grid;
-  place-items: center;
-  color: var(--zk-primary);
-  font-size: 28px;
-}
-
-.report-logo strong {
-  color: #0b3874;
-  font-size: 20px;
-}
-
-.report-logo small {
-  color: #5b6b83;
-  font-size: 9px;
-}
-
-.report-no {
-  position: absolute;
-  right: 44px;
-  top: 48px;
-  color: #33445f;
-  font-size: 12px;
-}
-
-.report-paper h2 {
-  margin: 150px 0 10px;
-  color: #0b3874;
-  font-size: 34px;
-}
-
-.report-paper h3 {
-  margin: 0;
-  color: #17325f;
-  font-size: 22px;
-}
-
-.paper-hero {
-  width: calc(100% + 112px);
-  height: 180px;
-  margin: 70px -56px 36px;
-  background:
-    linear-gradient(160deg, transparent 0 45%, #fff 45% 54%, transparent 54%),
-    linear-gradient(180deg, #b9defd, #eaf6ff 60%, #0b64d8 60%, #0b64d8 68%, #f7fbff 68%);
-}
-
-.report-paper dl {
-  display: grid;
-  grid-template-columns: auto auto;
-  justify-content: center;
-  gap: 8px 10px;
-  color: #33445f;
-  font-size: 13px;
-  text-align: left;
-}
-
-.report-paper dt,
-.report-paper dd {
-  margin: 0;
-}
-
-.report-paper p {
-  margin-top: 38px;
-  color: #6b778c;
-}
-
-.thumb-list {
-  display: flex;
+  grid-template-rows: auto 1fr;
   gap: 12px;
-  justify-content: center;
-  margin-top: 16px;
 }
 
-.thumb {
-  width: 90px;
-  height: 70px;
-  display: grid;
-  place-items: end center;
-  padding: 8px;
+.pdf-preview {
+  min-height: 700px;
   border: 1px solid var(--zk-border);
-  border-radius: 6px;
-  color: #17325f;
-  font-size: 12px;
-  background: linear-gradient(180deg, #fff, #edf6ff);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f6f8fb;
 }
 
-.property-list {
-  display: grid;
-  grid-template-columns: 76px 1fr;
-  gap: 14px 12px;
-  margin-top: 16px;
-  color: var(--zk-muted);
-  font-size: 13px;
-}
-
-.property-list strong {
-  color: #17325f;
-}
-
-.mini-logo {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--zk-primary) !important;
-}
-
-.section-list {
-  display: grid;
-  gap: 8px;
-  margin-top: 14px;
-}
-
-.section-list div {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px;
-  border-radius: 6px;
-  color: #33445f;
-  font-size: 13px;
-}
-
-.section-list div.active {
-  background: var(--zk-primary-soft);
-  box-shadow: inset 0 0 0 1px var(--zk-primary);
-}
-
-.section-list span {
-  width: 22px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--zk-border);
-  border-radius: 5px;
-  color: var(--zk-primary);
+.pdf-preview iframe {
+  width: 100%;
+  height: 700px;
+  display: block;
+  border: 0;
   background: #fff;
-  font-size: 12px;
 }
 
-@media (max-width: 1300px) {
+.pdf-preview :deep(.el-empty) {
+  height: 700px;
+}
+
+@media (max-width: 1100px) {
   .report-workbench {
-    grid-template-columns: 360px 1fr;
-  }
-
-  .report-right {
-    grid-column: 1 / -1;
-    grid-template-columns: 1fr 1fr;
-  }
-}
-
-@media (max-width: 900px) {
-  .report-workbench,
-  .report-right {
     grid-template-columns: 1fr;
+  }
+
+  .report-list,
+  .report-preview,
+  .pdf-preview,
+  .pdf-preview iframe,
+  .pdf-preview :deep(.el-empty) {
+    min-height: 520px;
+    height: 520px;
   }
 }
 </style>

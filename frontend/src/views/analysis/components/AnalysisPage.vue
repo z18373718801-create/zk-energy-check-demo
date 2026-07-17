@@ -5,7 +5,7 @@
         <h1 class="page-title">{{ title }}</h1>
         <div class="page-subtitle">{{ subtitle }}</div>
       </div>
-      <el-button type="primary" :icon="Download">导出数据表</el-button>
+      <el-button type="primary" :icon="Download" @click="exportTable">导出数据表</el-button>
     </div>
 
     <div class="panel panel-body">
@@ -14,7 +14,7 @@
           <el-option label="全部对象" value="" />
           <el-option v-for="item in objectOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
-        <el-date-picker v-model="dateRange" type="monthrange" range-separator="至" start-placeholder="开始月份" end-placeholder="结束月份" />
+        <el-date-picker v-model="dateRange" type="monthrange" range-separator="至" start-placeholder="开始月份" end-placeholder="结束月份" :disabled-date="disabledFutureDate" />
         <el-select v-model="granularity" placeholder="数据粒度">
           <el-option label="小时" value="小时" />
           <el-option label="日" value="日" />
@@ -27,7 +27,7 @@
         </el-select>
         <div>
           <el-button type="primary" :loading="loading" @click="loadAnalysis">查询</el-button>
-          <el-button>重置</el-button>
+          <el-button @click="resetFilters">重置</el-button>
         </div>
       </div>
     </div>
@@ -36,10 +36,10 @@
       <MetricCard v-for="metric in metrics" :key="metric.label" v-bind="metric" />
     </div>
 
-    <div class="analysis-grid">
+    <div class="analysis-grid" :class="{ 'without-rank': !showRank }">
       <BaseChart :title="trendTitle" :height="260" :option="trendOption" />
       <BaseChart :title="compareTitle" :height="260" :option="compareOption" />
-      <div class="panel panel-body">
+      <div v-if="showRank" class="panel panel-body">
         <div class="section-head">
           <h3 class="panel-title">{{ rankTitle }}</h3>
           <span class="panel-subtitle">{{ mode === 'water' ? '单位：m3' : '单位：kWh' }}</span>
@@ -69,26 +69,33 @@
           </template>
         </el-table-column>
         <el-table-column label="操作" width="120">
-          <template #default>
-            <el-button link type="primary">查看曲线</el-button>
+          <template #default="{ row }">
+            <el-button link type="primary" @click="showCurve(row)">查看曲线</el-button>
           </template>
         </el-table-column>
       </el-table>
     </div>
+
+    <el-dialog v-model="curveVisible" :title="curveTitle" width="760px">
+      <BaseChart title="明细曲线" :height="320" :option="curveOption" />
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Download } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import BaseChart from '@/components/BaseChart.vue'
 import MetricCard from '@/components/MetricCard.vue'
 import RankList from '@/components/RankList.vue'
 import { api } from '@/services/api'
 
 const props = defineProps<{ title: string; subtitle: string; mode: 'electricity' | 'water' | 'energy' }>()
+const DISPLAY_END_DATE = new Date(2026, 5, 25)
+const DISPLAY_END_DATE_TEXT = '2026-06-25'
 const object = ref('')
-const dateRange = ref<any>('')
+const dateRange = ref<any>([new Date(2026, 0, 1), DISPLAY_END_DATE])
 const granularity = ref('月')
 const compare = ref('同比')
 const dimension = ref('总览')
@@ -99,15 +106,27 @@ const nightWeekend = ref<any>({})
 const buildings = ref<any[]>([])
 const enterprises = ref<any[]>([])
 const loading = ref(false)
+const ready = ref(false)
+const curveVisible = ref(false)
+const curveTitle = ref('')
+const curveRows = ref<any[]>([])
+let requestSeq = 0
 
 onMounted(async () => {
   const [buildingData, enterpriseData] = await Promise.all([api.getBuildings(), api.getEnterprises()])
   buildings.value = buildingData
   enterprises.value = enterpriseData
-  const first = buildingData[0]
-  if (first) object.value = `building:${first.id}`
   await loadAnalysis()
+  ready.value = true
 })
+
+watch(
+  [object, dateRange, granularity, () => props.mode],
+  () => {
+    if (ready.value) loadAnalysis()
+  },
+  { deep: true }
+)
 
 const objectOptions = computed(() => [
   ...buildings.value.map((item) => ({ label: item.name, value: `building:${item.id}` })),
@@ -130,10 +149,10 @@ const filterParams = computed(() => {
   }
   if (Array.isArray(dateRange.value) && dateRange.value.length === 2) {
     params.startDate = formatDate(dateRange.value[0])
-    params.endDate = formatDate(dateRange.value[1])
+    params.endDate = formatEndDate(dateRange.value[1])
   } else {
-    params.startDate = '2025-01-01'
-    params.endDate = '2025-12-31'
+    params.startDate = '2026-01-01'
+    params.endDate = DISPLAY_END_DATE_TEXT
   }
   return params
 })
@@ -144,7 +163,15 @@ const formatDate = (value: Date) => {
   return `${value.getFullYear()}-${month}-${day}`
 }
 
+const formatEndDate = (value: Date) => {
+  const endOfMonth = new Date(value.getFullYear(), value.getMonth() + 1, 0)
+  return formatDate(endOfMonth > DISPLAY_END_DATE ? DISPLAY_END_DATE : endOfMonth)
+}
+
+const disabledFutureDate = (value: Date) => value.getTime() > DISPLAY_END_DATE.getTime()
+
 const loadAnalysis = async () => {
+  const seq = ++requestSeq
   loading.value = true
   try {
     const params = filterParams.value
@@ -154,6 +181,7 @@ const loadAnalysis = async () => {
       api.getAnalysisTop(params),
       api.getNightWeekend(params)
     ])
+    if (seq !== requestSeq) return
     summary.value = summaryData
     nightWeekend.value = nightData
     tableRows.value = trendData.map((item: any) => ({
@@ -165,9 +193,19 @@ const loadAnalysis = async () => {
       carbon: Number(item.carbon || 0)
     }))
     rankRowsData.value = topData
+  } catch (error) {
+    if (seq === requestSeq) ElMessage.error(error instanceof Error ? error.message : '分析数据加载失败')
   } finally {
-    loading.value = false
+    if (seq === requestSeq) loading.value = false
   }
+}
+
+const resetFilters = () => {
+  object.value = ''
+  dateRange.value = [new Date(2026, 0, 1), DISPLAY_END_DATE]
+  granularity.value = '月'
+  compare.value = '同比'
+  loadAnalysis()
 }
 
 const metrics = computed(() => {
@@ -206,9 +244,10 @@ const trendText = (value: any, label = '环比') => {
   return `${label} ${numeric >= 0 ? '↑' : '↓'} ${Math.abs(numeric)}%`
 }
 
-const trendTitle = computed(() => (props.mode === 'water' ? '近12月用水趋势' : props.mode === 'energy' ? '综合能耗与碳排趋势' : '近12月用电趋势'))
+const trendTitle = computed(() => (props.mode === 'water' ? '2026年1-6月用水趋势' : props.mode === 'energy' ? '截至2026-06-25综合能耗与碳排趋势' : '2026年1-6月用电趋势'))
 const compareTitle = computed(() => (props.mode === 'energy' ? '能源结构占比' : '工作日/周末/夜间对比'))
 const rankTitle = computed(() => (props.mode === 'water' ? '用水对象 TOP10' : props.mode === 'energy' ? '综合能耗对象 TOP10' : '用电对象 TOP10'))
+const showRank = computed(() => !object.value)
 
 const trendOption = computed(() => ({
   tooltip: { trigger: 'axis' },
@@ -232,7 +271,16 @@ const compareOption = computed(() =>
     ? {
         tooltip: { trigger: 'item' },
         legend: { right: 8, top: 'center', orient: 'vertical' },
-        series: [{ type: 'pie', radius: ['42%', '72%'], center: ['35%', '50%'], label: { show: false }, labelLine: { show: false }, data: [{ name: '电力', value: 72 }, { name: '水', value: 8 }, { name: '天然气', value: 16 }, { name: '其他', value: 4 }] }]
+        series: [
+          {
+            type: 'pie',
+            radius: ['42%', '72%'],
+            center: ['35%', '50%'],
+            label: { show: false },
+            labelLine: { show: false },
+            data: energyStructure.value
+          }
+        ]
       }
     : {
         tooltip: { trigger: 'axis' },
@@ -246,8 +294,43 @@ const compareOption = computed(() =>
       }
 )
 
+const energyStructure = computed(() => {
+  const electricity = Number(summary.value.totalElectricity || 0) / 1229
+  const water = Number(summary.value.totalWater || 0) * 0.0000857
+  const gas = Number(summary.value.totalGas || 0) * 0.00133
+  const known = electricity + water + gas
+  return [
+    { name: '电力折标', value: Number(electricity.toFixed(2)) },
+    { name: '用水折标', value: Number(water.toFixed(2)) },
+    { name: '天然气折标', value: Number(gas.toFixed(2)) },
+    { name: '其他', value: Number(Math.max(known * 0.03, 0.01).toFixed(2)) }
+  ]
+})
+
 const rankRows = computed(() => rankRowsData.value.slice(0, 10).map((item) => ({ name: item.name, value: Number(item.value || 0) })))
 const visibleTableRows = computed(() => tableRows.value.slice(0, 12))
+
+const exportTable = async () => {
+  await api.exportResource('analysis')
+  ElMessage.success('分析数据表已导出')
+}
+
+const showCurve = (row: any) => {
+  const params = { ...filterParams.value, granularity: 'day' }
+  curveTitle.value = `${row.month || row.label} 明细曲线`
+  api.getAnalysisCurve(params).then((data: any[]) => {
+    curveRows.value = data
+    curveVisible.value = true
+  })
+}
+
+const curveOption = computed(() => ({
+  tooltip: { trigger: 'axis' },
+  grid: { left: 54, right: 24, top: 36, bottom: 32 },
+  xAxis: { type: 'category', data: curveRows.value.map((item) => item.time || item.label) },
+  yAxis: { type: 'value', splitLine: { lineStyle: { type: 'dashed' } } },
+  series: [{ name: '曲线值', type: 'line', smooth: true, data: curveRows.value.map((item) => Number(item.value || 0)), color: props.mode === 'water' ? '#12b8c8' : '#0b64d8' }]
+}))
 </script>
 
 <style scoped>
@@ -281,6 +364,10 @@ const visibleTableRows = computed(() => tableRows.value.slice(0, 12))
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 380px;
   gap: 16px;
+}
+
+.analysis-grid.without-rank {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 @media (max-width: 1280px) {

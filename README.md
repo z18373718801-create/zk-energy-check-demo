@@ -1,82 +1,62 @@
-# 振坤 AI 能效体检系统本地运行说明
+# 振坤AI能效体检系统 初版原型
 
-本项目包含三部分：
+这是根据项目业务背景和开发任务书生成的演示系统代码。
 
-- `frontend`：Vue 3 + Vite 前端
-- `backend`：Spring Boot 2.7 + Java 11 后端
-- MySQL 8：通过 `backend/docker-compose.yml` 启动，Flyway 会自动建表并写入模拟数据
+当前目录同时保留两套实现：
 
-## 技术栈
+- `backend` + `frontend`：正式技术栈迁移版，Spring Boot + Vue 3 + Element Plus + ECharts。
+- `src` + `public`：早期零依赖原型，便于无 Maven、无前端依赖时快速演示。
 
-- 前端：Vue 3、Vite、TypeScript、Element Plus、Axios、ECharts
-- 后端：Spring Boot 2.7、Java 11、Spring JDBC、Flyway
-- 数据库：MySQL 8，开发机无 Docker 时可使用 `.runtime` 下的便携 MariaDB 做等价验证
-- 工程验证：Maven package、Vite build、PowerShell API smoke test
+## 已覆盖的业务闭环
 
-## 1. 环境要求
+- 客户、建筑、企业建档
+- 设备台账与测点管理
+- CSV 能耗数据导入与基础校验
+- 首页概览
+- 用电、用水趋势分析
+- 数据质量评分
+- 规则诊断
+- 异常问题清单
+- 建筑能效分析 / 企业能碳基线分析
+- 节能项目建议自动生成
+- 诊断报告在线预览与打印/PDF导出
+- 诊断规则与碳排因子配置
 
-请先安装：
+## 正式技术栈版本
 
-- Docker Desktop
-- Java 11
-- Node.js 18 或更高版本
+### 技术栈
 
-可用下面命令检查：
+- 后端：Spring Boot 2.7、Java 11、Spring Web、Bean Validation、Springdoc OpenAPI、Apache POI
+- 前端：Vue 3、Vite、Element Plus、ECharts、Axios
+- 当前数据存储：内存演示数据
+- 后续生产化建议：迁移到 MySQL 8 + JPA/MyBatis Plus
+- MySQL 初版表结构：[docs/mysql-schema.sql](docs/mysql-schema.sql)
 
-```bash
-docker --version
-java -version
-node -v
-npm -v
-```
+### 后端启动
 
-## 2. 启动数据库
+运行前需要：
 
-进入后端目录，启动 MySQL：
+- JDK 11+
+- Maven 3.9+
 
 ```bash
 cd backend
-docker compose up -d mysql
+mvn spring-boot:run
 ```
 
-默认数据库配置：
+默认地址：
 
 ```text
-Host: localhost
-Port: 3307
-Database: zk_energy_check
-Username: zk
-Password: zk123456
-Root password: root123456
+http://127.0.0.1:8080
 ```
 
-第一次启动后端时，Flyway 会自动执行 `V1` 到最新版本的迁移，创建正式表并写入演示数据。
-
-## 3. 启动后端
-
-仍在 `backend` 目录下运行：
-
-```bash
-./mvnw spring-boot:run
-```
-
-后端默认地址：
+Swagger：
 
 ```text
-http://localhost:8080
+http://127.0.0.1:8080/swagger-ui.html
 ```
 
-可以用下面接口检查是否启动成功：
-
-```bash
-curl http://localhost:8080/api/dashboard
-```
-
-如果返回 JSON，说明后端和数据库都正常。
-
-## 4. 启动前端
-
-另开一个终端：
+### 前端启动
 
 ```bash
 cd frontend
@@ -84,25 +64,20 @@ npm install
 npm run dev
 ```
 
-前端默认地址通常是：
+默认地址：
 
 ```text
-http://localhost:5173
+http://127.0.0.1:5173
 ```
 
-前端接口地址配置在：
+Vite 已配置 `/api` 代理到后端 `http://127.0.0.1:8080`。
 
-```text
-frontend/.env.development
+## 原型版本快速启动
+
+```bash
+cd ..
+npm run dev
 ```
-
-当前内容为：
-
-```text
-VITE_API_BASE_URL=http://localhost:8080/api
-```
-
-## 5. 登录系统
 
 浏览器访问：
 
@@ -110,213 +85,65 @@ VITE_API_BASE_URL=http://localhost:8080/api
 http://localhost:5173
 ```
 
-默认账号：
+如需更换端口：
+
+```bash
+PORT=5180 npm run dev
+```
+
+## 演示流程
+
+1. 打开首页概览，查看客户、建筑、企业、设备、测点、能耗和异常概览。
+2. 进入项目管理下的客户管理、建筑管理、企业管理，查看或新增服务对象。
+3. 进入设备台账和测点管理，确认设备与测点关系。
+4. 进入数据导入，粘贴 CSV 数据并导入。
+5. 进入能效分析，选择建筑或企业，查看日趋势、月趋势、数据质量、夜间和周末用电指标。
+6. 进入综合诊断，创建并运行诊断任务。
+7. 查看异常问题清单和自动生成的项目建议。
+8. 点击生成报告，在报告中心预览并使用浏览器打印为 PDF。
+
+## 内置规则
+
+当前已内置诊断规则：
+
+- E01 夜间用电异常
+- E02 周末用电异常
+- E03 当日用电突增
+- W01 夜间最小流量异常
+- B01 单位面积电耗偏高
+- C01 夜间基荷偏高
+- C02 单位产值能耗偏高
+
+后续可以继续补齐任务书要求的 23 条规则，并将阈值迁移到数据库配置。
+
+## 目录结构
 
 ```text
-用户名：admin
-密码：123456
+energy-check
+├── public
+│   ├── index.html
+│   ├── styles.css
+│   └── app.js
+├── src
+│   ├── server.js
+│   ├── seed.js
+│   └── engine.js
+├── data
+│   └── energy-data-template.csv
+├── docs
+│   └── api.md
+└── package.json
 ```
 
-## 6. 打包运行
+## 当前技术说明
 
-前端打包：
+当前版本所有数据保存在内存中，重启服务后会恢复到内置演示数据。它适合做需求确认、页面演示和规则逻辑验证，不是生产版本。
 
-```bash
-cd frontend
-npm run build
-```
+推荐下一阶段迁移方向：
 
-后端打包：
-
-```bash
-cd backend
-./mvnw -DskipTests package
-java -jar target/zk-energy-check-backend-0.1.0.jar
-```
-
-前端预览打包产物：
-
-```bash
-cd frontend
-npm run preview
-```
-
-## 7. 常见问题
-
-### 端口被占用
-
-如果 `8080` 被占用，可以先查看占用进程：
-
-```bash
-lsof -iTCP:8080 -sTCP:LISTEN -n -P
-```
-
-如果 `5173` 被占用，Vite 通常会自动切换到下一个端口，例如 `5174`。
-
-### 数据库连接失败
-
-确认 MySQL 容器是否运行：
-
-```bash
-cd backend
-docker compose ps
-```
-
-查看数据库日志：
-
-```bash
-docker compose logs mysql
-```
-
-### 想重置数据库数据
-
-这会删除本地 MySQL volume，并重新执行 Flyway 迁移生成数据：
-
-```bash
-cd backend
-docker compose down -v
-docker compose up -d mysql
-./mvnw spring-boot:run
-```
-
-### 前端没有请求到后端
-
-检查：
-
-- 后端是否在 `http://localhost:8080`
-- `frontend/.env.development` 是否指向 `http://localhost:8080/api`
-- 浏览器控制台是否有网络请求错误
-
-## 8. 推荐启动顺序
-
-```bash
-# 终端 1：数据库
-cd backend
-docker compose up -d mysql
-
-# 终端 2：后端
-cd backend
-./mvnw spring-boot:run
-
-# 终端 3：前端
-cd frontend
-npm install
-npm run dev
-```
-
-然后访问：
-
-```text
-http://localhost:5173
-```
-
-## 9. 带数据库数据交付给别人
-
-只压缩 `frontend` 和 `backend` 不会包含 Docker MySQL volume 里的数据库数据。当前项目已导出一份完整数据库备份：
-
-```text
-database/zk_energy_check_demo.sql
-```
-
-交付给别人时建议包含：
-
-```text
-frontend/
-backend/
-database/zk_energy_check_demo.sql
-README.md
-```
-
-不建议包含：
-
-```text
-frontend/node_modules
-frontend/dist
-backend/target
-backend/.mvn/repository
-backend/.mvn/apache-maven-3.9.9
-backend/.mvn/apache-maven-3.9.9-bin.tar.gz
-*.tsbuildinfo
-.DS_Store
-```
-
-说明：`./mvnw` 会在缺少本地 Maven 时自动下载并解压 Maven，因此 GitHub 仓库不需要提交 `.mvn/repository`、解压后的 Maven 目录或 Maven 压缩包。
-
-## 10. 从 SQL 备份恢复数据库
-
-如果对方想使用打包时的这份数据库数据，而不是让 Flyway 重新生成数据，可以按下面步骤导入。
-
-先启动 MySQL：
-
-```bash
-cd backend
-docker compose up -d mysql
-```
-
-清空并重建数据库：
-
-```bash
-docker compose exec -T mysql mysql -uroot -proot123456 -e "DROP DATABASE IF EXISTS zk_energy_check; CREATE DATABASE zk_energy_check CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; GRANT ALL PRIVILEGES ON zk_energy_check.* TO 'zk'@'%'; FLUSH PRIVILEGES;"
-```
-
-导入备份：
-
-```bash
-docker compose exec -T mysql mysql -uzk -pzk123456 zk_energy_check < ../database/zk_energy_check_demo.sql
-```
-
-然后启动后端：
-
-```bash
-./mvnw spring-boot:run
-```
-
-说明：备份里包含 `flyway_schema_history`，后端启动后会识别当前数据库已经迁移到对应版本，不会重复执行已有迁移。
-
-## 11. 生成交付压缩包
-
-可在项目根目录执行：
-
-```bash
-zip -r zk-energy-check-demo-package.zip frontend backend database README.md p0_energy_upload_sample.csv \
-  -x "frontend/node_modules/*" \
-     "frontend/dist/*" \
-     "backend/target/*" \
-     "backend/.mvn/repository/*" \
-     "backend/.mvn/apache-maven-3.9.9/*" \
-     "*.DS_Store" \
-     "*.tsbuildinfo"
-```
-
-对方解压后按本文档启动即可。
-
-## 12. 交付前检查
-
-后端、数据库启动后，可以在项目根目录执行接口冒烟检查：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/check_api_smoke.ps1
-```
-
-如果全部接口可用，脚本会输出：
-
-```text
-All API smoke tests passed.
-```
-
-更多交付说明见：
-
-```text
-docs/DEMO_DATA_AND_DB_DESIGN.md
-docs/DELIVERY_SUMMARY.md
-docs/FRONTEND_MANUAL_CHECKLIST.md
-docs/PROJECT_STATUS_FOR_TEACHER.md
-```
-
-## 13. 当前 Demo 限制
-
-- 当前数据为模拟业务数据，不是真实采集数据。
-- 当前权限为轻量 Demo 权限，没有接入完整生产级 RBAC 鉴权拦截。
-- 当前文件上传接口为 Demo 级实现，不等同于完整生产导入链路。
-- 当前 AI 诊断以规则和模拟结果为主，不是真正的大模型在线推理。
-- 当前已用便携 MariaDB 完成本地验证；Docker MySQL 8 仍需在有 Docker 的机器上做最终实机确认。
+- 前端迁移到 Vue 3 + Element Plus + ECharts
+- 后端迁移到 Spring Boot
+- 数据库接入 MySQL 8
+- 登录权限接入 JWT + RBAC
+- Excel 解析接入 EasyExcel 或 Apache POI
+- PDF 导出接入 Playwright PDF

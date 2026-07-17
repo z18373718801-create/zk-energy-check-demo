@@ -6,12 +6,12 @@
         <div class="page-subtitle">{{ subtitle }}</div>
       </div>
       <div class="page-actions">
-        <el-button :icon="Download">导出</el-button>
+        <el-button :icon="Download" @click="handleExport">导出</el-button>
         <el-button type="primary" :icon="Plus" @click="openCreate">{{ addText }}</el-button>
       </div>
     </div>
 
-    <div class="panel panel-body">
+    <div v-if="!filterInTable" class="panel panel-body">
       <div class="module-filter">
         <template v-for="filter in normalizedFilters" :key="filter.key">
           <el-input v-if="filter.type === 'input'" v-model="filterValues[filter.key]" :placeholder="filter.placeholder" clearable :suffix-icon="Search" />
@@ -21,9 +21,8 @@
           <el-date-picker v-else v-model="filterValues[filter.key]" type="daterange" start-placeholder="开始日期" end-placeholder="结束日期" />
         </template>
         <div class="filter-buttons">
-          <el-button type="primary" :icon="Search">查询</el-button>
-          <el-button>重置</el-button>
-          <el-button v-if="secondaryAction" plain type="primary">{{ secondaryAction }}</el-button>
+          <el-button type="primary" :icon="Search" @click="handleSearch">查询</el-button>
+          <el-button @click="resetFilters">重置</el-button>
         </div>
       </div>
     </div>
@@ -70,12 +69,24 @@
     </div>
 
     <div class="panel panel-body table-card">
-      <div class="section-head">
+      <div class="section-head table-head">
         <div>
           <h3 class="panel-title">{{ tableTitle }}</h3>
-          <div class="panel-subtitle">共 {{ rows.length }} 条记录</div>
+          <div class="panel-subtitle">共 {{ filteredRows.length }} 条记录</div>
         </div>
-        <el-button plain type="primary">{{ batchAction }}</el-button>
+      </div>
+      <div v-if="filterInTable" class="module-filter table-filter">
+        <template v-for="filter in normalizedFilters" :key="filter.key">
+          <el-input v-if="filter.type === 'input'" v-model="filterValues[filter.key]" :placeholder="filter.placeholder" clearable :suffix-icon="Search" />
+          <el-select v-else-if="filter.type === 'select'" v-model="filterValues[filter.key]" :placeholder="filter.placeholder" clearable>
+            <el-option v-for="option in filter.options" :key="option" :label="option" :value="option" />
+          </el-select>
+          <el-date-picker v-else v-model="filterValues[filter.key]" type="daterange" start-placeholder="开始日期" end-placeholder="结束日期" />
+        </template>
+        <div class="filter-buttons">
+          <el-button type="primary" :icon="Search" @click="handleSearch">查询</el-button>
+          <el-button @click="resetFilters">重置</el-button>
+        </div>
       </div>
       <el-table :data="pagedRows" stripe border>
         <el-table-column v-for="column in columns" :key="column.prop" :prop="column.prop" :label="column.label" :min-width="column.width || 120">
@@ -86,35 +97,35 @@
         </el-table-column>
         <el-table-column label="操作" fixed="right" width="190">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openDetail(row, true)">查看</el-button>
-            <el-button link type="primary" @click="openDetail(row)">编辑</el-button>
-            <el-button link type="danger" @click="removeRow(row)">删除</el-button>
+            <el-button link type="primary" @click="openDetail(row, 'view')">查看</el-button>
+            <el-button link type="primary" @click="openDetail(row, 'edit')">编辑</el-button>
+            <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
       <div class="pagination">
-        <el-pagination v-model:current-page="currentPage" v-model:page-size="pageSize" background layout="total, sizes, prev, pager, next" :page-sizes="[10, 20, 50]" :total="rows.length" />
+        <el-pagination v-model:current-page="currentPage" v-model:page-size="pageSize" background layout="total, sizes, prev, pager, next" :page-sizes="[10, 20, 50]" :total="filteredRows.length" />
       </div>
     </div>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="640px">
       <el-form label-width="120px">
         <el-form-item v-for="column in columns.slice(0, 7)" :key="column.prop" :label="column.label">
-          <el-input v-model="formData[column.prop]" :disabled="readonly" placeholder="请输入" />
+          <el-input v-model="formModel[column.prop]" :disabled="dialogMode === 'view'" placeholder="请输入内容" />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button v-if="!readonly" type="primary" :loading="saving" @click="saveRow">保存</el-button>
+        <el-button v-if="dialogMode !== 'view'" type="primary" @click="handleSave">保存</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, reactive, ref, watch } from 'vue'
 import { Download, Plus, Search } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import BaseChart from '@/components/BaseChart.vue'
 import MetricCard from '@/components/MetricCard.vue'
 import { api } from '@/services/api'
@@ -139,9 +150,8 @@ const props = withDefaults(
     distributionItems?: Distribution[]
     tableTitle?: string
     addText?: string
-    secondaryAction?: string
-    batchAction?: string
     resource?: string
+    filterInTable?: boolean
   }>(),
   {
     overviewTitle: '模块概览',
@@ -149,25 +159,26 @@ const props = withDefaults(
     distributionTitle: '业务摘要',
     tableTitle: '数据明细',
     addText: '新增',
-    secondaryAction: '',
-    batchAction: '批量操作'
+    resource: '',
+    filterInTable: false
   }
 )
 
-const emit = defineEmits<{ refresh: [] }>()
+const emit = defineEmits<{
+  refresh: []
+}>()
 
 const dialogVisible = ref(false)
+const dialogMode = ref<'create' | 'edit' | 'view'>('view')
 const activeRow = ref<Record<string, any>>()
-const formData = ref<Record<string, any>>({})
-const readonly = ref(false)
-const saving = ref(false)
+const formModel = reactive<Record<string, any>>({})
 const currentPage = ref(1)
 const pageSize = ref(10)
-const filterValues = reactive<Record<string, string>>({})
+const filterValues = reactive<Record<string, any>>({})
 
 const pagedRows = computed(() => {
   const start = (currentPage.value - 1) * pageSize.value
-  return props.rows.slice(start, start + pageSize.value)
+  return filteredRows.value.slice(start, start + pageSize.value)
 })
 
 const normalizedFilters = computed<Filter[]>(
@@ -175,73 +186,125 @@ const normalizedFilters = computed<Filter[]>(
     props.filters || [
       { key: 'keyword', type: 'input', placeholder: `请输入${props.title}关键词` },
       { key: 'status', type: 'select', placeholder: '状态/类型', options: ['启用', '在线', '离线', '待处理', '已完成'] },
-      { key: 'owner', type: 'select', placeholder: '所属对象', options: ['振坤科技有限公司', '宁波某职业学校', '某工业园区'] },
       { key: 'date', type: 'date', placeholder: '日期' }
     ]
 )
 
 const dialogTitle = computed(() => {
-  if (readonly.value) return `${props.title}详情`
-  return activeRow.value?.id ? `编辑${props.title}` : `新增${props.title}`
+  if (dialogMode.value === 'create') return props.addText
+  if (dialogMode.value === 'edit') return `编辑${props.title}`
+  return `${props.title}详情`
 })
+
+const syncForm = (row: Record<string, any> = {}) => {
+  Object.keys(formModel).forEach((key) => delete formModel[key])
+  props.columns.slice(0, 7).forEach((column) => {
+    formModel[column.prop] = cellValue(row, column.prop) ?? ''
+  })
+}
 
 const openCreate = () => {
   activeRow.value = undefined
-  formData.value = {}
-  readonly.value = false
+  dialogMode.value = 'create'
+  syncForm()
   dialogVisible.value = true
 }
 
-const openDetail = (row: Record<string, any>, viewOnly = false) => {
+const openDetail = (row: Record<string, any>, mode: 'edit' | 'view' = 'view') => {
   activeRow.value = row
-  formData.value = { ...row }
-  readonly.value = viewOnly
+  dialogMode.value = mode
+  syncForm(row)
   dialogVisible.value = true
 }
 
-const editablePayload = () => {
-  const payload: Record<string, any> = {}
-  props.columns.slice(0, 7).forEach((column) => {
-    const value = formData.value[column.prop]
-    if (value !== undefined && value !== null && value !== '') payload[column.prop] = value
-  })
-  return payload
-}
-
-const saveRow = async () => {
+const handleSave = async () => {
   if (!props.resource) {
-    ElMessage.warning('当前页面未配置保存接口')
-    return
-  }
-  saving.value = true
-  try {
-    const payload = editablePayload()
-    if (activeRow.value?.id) await api.updateResource(props.resource, activeRow.value.id, payload)
-    else await api.createResource(props.resource, payload)
-    ElMessage.success('保存成功')
     dialogVisible.value = false
-    emit('refresh')
-  } finally {
-    saving.value = false
-  }
-}
-
-const removeRow = async (row: Record<string, any>) => {
-  if (!props.resource || !row.id) {
-    ElMessage.warning('当前页面未配置删除接口')
+    ElMessage.info('当前模块暂未配置保存接口')
     return
   }
-  await ElMessageBox.confirm('确认删除这条记录吗？删除后会在数据库中标记为已删除。', '删除确认', { type: 'warning' })
-  await api.deleteResource(props.resource, row.id)
-  ElMessage.success('删除成功')
+  if (dialogMode.value === 'edit' && activeRow.value?.id) {
+    await api.updateResource(props.resource, Number(activeRow.value.id), formModel)
+    ElMessage.success('已保存修改')
+  } else {
+    await api.createResource(props.resource, formModel)
+    ElMessage.success('已新增记录')
+  }
+  dialogVisible.value = false
   emit('refresh')
 }
 
+const handleDelete = async (row: Record<string, any>) => {
+  if (!props.resource || !row.id) {
+    ElMessage.info('当前模块暂无可删除记录')
+    return
+  }
+  await ElMessageBox.confirm('确认删除该记录？删除后可在数据库中保留软删除痕迹。', '删除确认', { type: 'warning' })
+  await api.deleteResource(props.resource, Number(row.id))
+  ElMessage.success('已删除')
+  emit('refresh')
+}
+
+const handleExport = async () => {
+  if (!props.resource) {
+    ElMessage.info('当前模块暂未配置导出资源')
+    return
+  }
+  await api.exportResource(props.resource)
+  ElMessage.success('已生成导出文件')
+}
+
+const filteredRows = computed(() => {
+  const activeFilters = normalizedFilters.value.filter((filter) => {
+    const value = filterValues[filter.key]
+    return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== ''
+  })
+  if (!activeFilters.length) return props.rows
+
+  return props.rows.filter((row) =>
+    activeFilters.every((filter) => {
+      const rawValue = filterValues[filter.key]
+      if (filter.type === 'date') return true
+      if (filter.key === 'keyword') {
+        const keyword = String(rawValue).trim().toLowerCase()
+        const searchable = props.columns
+          .map((column) => formatValue(cellValue(row, column.prop)))
+          .concat(Object.values(row).map((item) => formatValue(item)))
+          .join(' ')
+          .toLowerCase()
+        return searchable.includes(keyword)
+      }
+      const rowValue = formatValue(cellValue(row, filter.key)).toLowerCase()
+      const filterValue = formatValue(rawValue).toLowerCase()
+      return rowValue.includes(filterValue)
+    })
+  )
+})
+
+const handleSearch = () => {
+  currentPage.value = 1
+}
+
+const resetFilters = () => {
+  Object.keys(filterValues).forEach((key) => {
+    filterValues[key] = ''
+  })
+  currentPage.value = 1
+}
+
+watch(
+  () => [filteredRows.value.length, pageSize.value],
+  () => {
+    const maxPage = Math.max(Math.ceil(filteredRows.value.length / pageSize.value), 1)
+    if (currentPage.value > maxPage) currentPage.value = maxPage
+  }
+)
+
 const overviewItems = computed(() => {
   const key = props.overviewKey || props.columns.find((column) => ['status', 'stage', 'grade', 'type', 'role', 'category', 'energyType'].includes(column.prop))?.prop
-  const total = Math.max(props.rows.length, 1)
-  if (!key) return [{ label: '记录数', value: props.rows.length, percent: 100 }]
-  const counts = props.rows.reduce<Record<string, number>>((acc, row) => {
+  const total = Math.max(filteredRows.value.length, 1)
+  if (!key) return [{ label: '记录数', value: filteredRows.value.length, percent: 100 }]
+  const counts = filteredRows.value.reduce<Record<string, number>>((acc, row) => {
     const value = formatValue(row[key]) || '其他'
     acc[value] = (acc[value] || 0) + 1
     return acc
@@ -254,7 +317,7 @@ const overviewItems = computed(() => {
 const chartData = computed(() => {
   const key = props.chartKey || props.overviewKey
   if (!key) return overviewItems.value.map((item) => ({ name: item.label, value: item.value }))
-  const counts = props.rows.reduce<Record<string, number>>((acc, row) => {
+  const counts = filteredRows.value.reduce<Record<string, number>>((acc, row) => {
     const value = formatValue(row[key]) || '其他'
     acc[value] = (acc[value] || 0) + 1
     return acc
@@ -265,8 +328,25 @@ const chartData = computed(() => {
 const showChart = computed(() => chartData.value.length > 0)
 const chartOption = computed(() => ({
   tooltip: { trigger: 'item' },
-  legend: { right: 8, top: 'center', orient: 'vertical' },
-  series: [{ type: 'pie', radius: ['42%', '70%'], center: ['35%', '50%'], label: { show: false }, labelLine: { show: false }, data: chartData.value }]
+  legend: {
+    bottom: 0,
+    left: 'center',
+    orient: 'horizontal',
+    itemWidth: 14,
+    itemHeight: 10,
+    itemGap: 18
+  },
+  series: [
+    {
+      type: 'pie',
+      radius: ['38%', '62%'],
+      center: ['50%', '43%'],
+      avoidLabelOverlap: true,
+      label: { show: false },
+      labelLine: { show: false },
+      data: chartData.value
+    }
+  ]
 }))
 
 const distributionItems = computed<Distribution[]>(() => {
@@ -278,7 +358,7 @@ const distributionItems = computed<Distribution[]>(() => {
   }))
 })
 
-const fieldFallbacks: Record<string, string[]> = {
+const fieldAliases: Record<string, string[]> = {
   type: ['type', 'typeCode', 'customerType', 'buildingType', 'projectTypeCode', 'alertTypeCode'],
   industry: ['industry', 'industryCode'],
   contact: ['contact', 'contactName'],
@@ -298,6 +378,7 @@ const fieldFallbacks: Record<string, string[]> = {
   threshold: ['threshold', 'thresholdValue'],
   enabled: ['enabled', 'statusCode'],
   objectName: ['objectName', 'object_name'],
+  customerName: ['customerName', 'customer_name', 'customer', 'ownerName'],
   qualityGrade: ['qualityGrade', 'qualityGradeCode'],
   grade: ['grade', 'gradeCode'],
   energy: ['energy', 'energyTypeCode'],
@@ -361,7 +442,7 @@ const valueMaps: Record<string, string> = {
 }
 
 const cellValue = (row: Record<string, any>, prop: string) => {
-  const keys = fieldFallbacks[prop] || [prop]
+  const keys = fieldAliases[prop] || [prop]
   let value = keys.map((key) => row[key]).find((item) => item !== undefined && item !== null && item !== '')
   if (prop === 'region' && !value) {
     value = [row.regionProvince, row.regionCity, row.regionDistrict].filter(Boolean).join('')
@@ -414,6 +495,21 @@ const tagType = (value: unknown) => {
   flex: 1 1 360px;
   min-width: 280px;
   max-width: 560px;
+}
+
+.table-head {
+  align-items: flex-start;
+  margin-bottom: 14px;
+}
+
+.table-filter {
+  padding: 14px 0 16px;
+  border-top: 1px solid #edf1f7;
+}
+
+.table-filter :deep(.el-input) {
+  flex: 1 1 360px;
+  max-width: 520px;
 }
 
 .filter-buttons {

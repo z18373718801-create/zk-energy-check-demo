@@ -5,7 +5,7 @@
         <h1 class="page-title">异常问题清单</h1>
         <div class="page-subtitle">展示规则触发的异常、判断依据、建议措施和处理状态</div>
       </div>
-      <el-button type="primary">生成整改清单</el-button>
+      <el-button type="primary" @click="exportRectificationList">生成整改清单</el-button>
     </div>
 
     <div class="panel panel-body">
@@ -34,10 +34,10 @@
     </div>
 
     <div class="metric-grid">
-      <MetricCard label="异常总数" :value="rows.length" unit="项" trend="+1" icon="Warning" color="#ef4444" />
-      <MetricCard label="未处理" :value="unhandledCount" unit="项" trend="+1" icon="Bell" color="#f59e0b" />
-      <MetricCard label="已确认" :value="confirmedCount" unit="项" trend="+2" icon="CircleCheck" color="#20b486" />
-      <MetricCard label="严重异常" :value="seriousCount" unit="项" trend="需跟进" icon="WarnTriangleFilled" color="#7c3aed" />
+      <MetricCard label="异常总数" :value="rows.length" unit="项" trend="实时统计" icon="Warning" color="#ef4444" />
+      <MetricCard label="未处理" :value="unhandledCount" unit="项" trend="实时统计" icon="Bell" color="#f59e0b" />
+      <MetricCard label="已确认" :value="confirmedCount" unit="项" trend="实时统计" icon="CircleCheck" color="#20b486" />
+      <MetricCard label="严重异常" :value="seriousCount" unit="项" trend="动态计算" icon="WarnTriangleFilled" color="#7c3aed" />
     </div>
 
     <div class="three-grid">
@@ -49,7 +49,7 @@
     <div class="panel panel-body table-card">
       <div class="section-head">
         <h3 class="panel-title">异常明细</h3>
-        <el-button plain type="primary">批量确认</el-button>
+        <el-button plain type="primary" @click="batchConfirm">批量确认</el-button>
       </div>
       <el-table :data="visibleRows" stripe border>
         <el-table-column prop="code" label="异常编号" width="130" />
@@ -68,9 +68,9 @@
           <template #default="{ row }"><el-tag :type="row.status === '未处理' ? 'danger' : 'success'">{{ row.status }}</el-tag></template>
         </el-table-column>
         <el-table-column label="操作" fixed="right" width="150">
-          <template #default>
+          <template #default="{ row }">
             <el-button link type="primary">查看</el-button>
-            <el-button link type="primary">确认</el-button>
+            <el-button link type="primary" @click="confirm(row)">确认</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -80,13 +80,18 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import BaseChart from '@/components/BaseChart.vue'
 import MetricCard from '@/components/MetricCard.vue'
 import { api } from '@/services/api'
 
 const rows = ref<any[]>([])
 
-onMounted(async () => (rows.value = await api.getAlerts()))
+const load = async () => {
+  rows.value = await api.getAlerts()
+}
+
+onMounted(load)
 
 const unhandledCount = computed(() => rows.value.filter((row) => row.status === '未处理').length)
 const confirmedCount = computed(() => rows.value.filter((row) => row.status === '已确认').length)
@@ -103,4 +108,22 @@ const pieSeries = (data: { name: string; value: number }[]) => [{ type: 'pie', r
 const typeOption = computed(() => ({ tooltip: { trigger: 'item' }, legend: { bottom: 0 }, series: pieSeries(countBy('type')) }))
 const levelOption = computed(() => ({ tooltip: { trigger: 'item' }, legend: { bottom: 0 }, series: pieSeries(countBy('level')) }))
 const statusOption = computed(() => ({ tooltip: { trigger: 'item' }, legend: { bottom: 0 }, series: pieSeries(countBy('status')) }))
+
+const confirm = async (row: any) => {
+  await api.confirmAlert(row.id)
+  ElMessage.success('异常已确认')
+  await load()
+}
+
+const batchConfirm = async () => {
+  const ids = rows.value.filter((row) => row.status === '未处理').map((row) => row.id)
+  await api.batchConfirmAlerts(ids)
+  ElMessage.success(`已确认 ${ids.length} 条异常`)
+  await load()
+}
+
+const exportRectificationList = async () => {
+  await api.exportRectificationList()
+  ElMessage.success('整改清单已生成')
+}
 </script>

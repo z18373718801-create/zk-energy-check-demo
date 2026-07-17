@@ -1,0 +1,14 @@
+{
+  "name": "energy-check",
+  "version": "0.1.0",
+  "description": "振坤AI能效体检系统初版原型",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "node src/server.js",
+    "start": "node src/server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

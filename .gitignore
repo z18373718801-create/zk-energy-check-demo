@@ -16,6 +16,8 @@ frontend/vite.config.d.ts
 .runtime/
 runtime/
 data/
+!frontend/src/views/data/
+!frontend/src/views/data/**
 mysql-data/
 mariadb-data/
 *.db
