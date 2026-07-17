@@ -19,7 +19,7 @@
         </div>
         <el-scrollbar class="history-list">
           <el-empty v-if="!sessions.length" description="暂无咨询记录" />
-          <button
+          <div
             v-for="session in sessions"
             v-else
             :key="session.id"
@@ -27,9 +27,12 @@
             :class="{ active: session.id === activeSessionId }"
             @click="activeSessionId = session.id"
           >
-            <strong>{{ session.title }}</strong>
-            <span>{{ formatTime(session.updatedAt) }}</span>
-          </button>
+            <button class="history-content">
+              <strong>{{ session.title }}</strong>
+              <span>{{ formatTime(session.updatedAt) }}</span>
+            </button>
+            <el-button class="history-delete" link type="danger" @click.stop="deleteSession(session)">删除</el-button>
+          </div>
         </el-scrollbar>
       </aside>
 
@@ -74,17 +77,7 @@
                     @current-change="setTablePage(message, $event)"
                   />
                 </div>
-                <el-empty v-else description="查询结果为空" :image-size="72" />
-                <el-collapse class="sql-collapse">
-                  <el-collapse-item title="查看 SQL 与执行信息" name="sql">
-                    <pre>{{ message.result.sql }}</pre>
-                    <div class="execute-meta">
-                      <span>行数：{{ message.result.rowCount }}</span>
-                      <span>耗时：{{ message.result.elapsedMs }} ms</span>
-                      <span>最多返回 50 行</span>
-                    </div>
-                  </el-collapse-item>
-                </el-collapse>
+                <el-empty v-if="!message.result.rows.length" description="查询结果为空" :image-size="72" />
               </template>
             </div>
           </div>
@@ -110,7 +103,7 @@
 
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Promotion, Refresh } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
 import DOMPurify from 'dompurify'
@@ -127,7 +120,7 @@ type AiResult = {
 }
 
 type Message = {
-  id: string
+  id: string | number
   role: 'user' | 'assistant'
   content: string
   loading?: boolean
@@ -136,18 +129,17 @@ type Message = {
 }
 
 type Session = {
-  id: string
+  id: string | number
   title: string
   updatedAt: number
   messages: Message[]
 }
 
-const STORAGE_KEY = 'zk_ai_consult_sessions'
 const TABLE_PAGE_SIZE = 10
 const question = ref('')
 const loading = ref(false)
 const sessions = ref<Session[]>([])
-const activeSessionId = ref('')
+const activeSessionId = ref<string | number>('')
 const messages = ref<Message[]>([])
 const scrollbarRef = ref()
 const markdown = new MarkdownIt({
@@ -157,10 +149,10 @@ const markdown = new MarkdownIt({
 })
 
 const suggestions = [
-  '当前系统里最需要优先处理的能耗问题是什么？',
-  '请分析近期异常告警的主要原因和整改优先级。',
-  '哪些项目建议最适合转化为节能改造机会？',
-  '当前数据质量会不会影响体检报告可信度？'
+  '当前系统有哪些客户？',
+  '宁波鄞州明州一期职业技术学院有哪些建筑和企业？',
+  '宁波北仑智谷科创园134号研发楼2026年1月到2026年7月之间的用水情况如何？',
+  '2026年6月用电量最高的10个建筑是哪些？'
 ]
 
 const nowId = () => `${Date.now()}-${Math.random().toString(16).slice(2)}`
@@ -180,67 +172,59 @@ const paginatedRows = (message: Message) => {
 
 const setTablePage = (message: Message, page: number) => {
   message.tablePage = page
-  syncSession()
 }
 
-const persist = () => {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.value.slice(0, 20)))
+const loadSessions = async (preferredId: string | number = activeSessionId.value) => {
+  const data = (await api.getAiSessions()) as Session[]
+  sessions.value = data || []
+  const selected = sessions.value.find((item) => String(item.id) === String(preferredId)) || sessions.value[0]
+  activeSessionId.value = selected?.id || ''
+  messages.value = selected ? [...(selected.messages || [])] : []
+  await scrollBottom()
 }
 
-const loadSessions = () => {
-  try {
-    sessions.value = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
-  } catch {
-    sessions.value = []
-  }
-  if (sessions.value.length) {
-    activeSessionId.value = sessions.value[0].id
-    messages.value = [...sessions.value[0].messages]
-  }
-}
-
-const syncSession = () => {
-  const session = currentSession()
-  if (!session) return
-  session.messages = [...messages.value]
-  session.updatedAt = Date.now()
-  if (messages.value[0]?.content) session.title = messages.value[0].content.slice(0, 24)
-  sessions.value = [session, ...sessions.value.filter((item) => item.id !== session.id)]
-  activeSessionId.value = session.id
-  persist()
-}
-
-const newSession = () => {
-  const session: Session = { id: nowId(), title: '新会话', updatedAt: Date.now(), messages: [] }
-  sessions.value = [session, ...sessions.value]
+const newSession = async () => {
+  const session = (await api.createAiSession()) as Session
+  sessions.value = [session, ...sessions.value.filter((item) => String(item.id) !== String(session.id))]
   activeSessionId.value = session.id
   messages.value = []
-  persist()
 }
 
-const ensureSession = () => {
-  if (!currentSession()) newSession()
+const deleteSession = async (session: Session) => {
+  await ElMessageBox.confirm('确认删除该咨询对话？删除后该会话记录将不可见。', '删除确认', { type: 'warning' })
+  await api.deleteAiSession(session.id)
+  ElMessage.success('对话已删除')
+  await loadSessions(String(session.id) === String(activeSessionId.value) ? '' : activeSessionId.value)
+}
+
+const ensureSession = async () => {
+  if (currentSession()) return currentSession()!
+  await newSession()
+  return currentSession()!
 }
 
 const scrollBottom = async () => {
   await nextTick()
   const wrap = scrollbarRef.value?.wrapRef
-  if (wrap) wrap.scrollTop = wrap.scrollHeight
+  if (wrap) {
+    const target = wrap.scrollHeight
+    scrollbarRef.value?.setScrollTop?.(target)
+    wrap.scrollTop = target
+  }
 }
 
 const send = async () => {
   const text = question.value.trim()
   if (!text || loading.value) return
-  ensureSession()
+  const session = await ensureSession()
   question.value = ''
   const assistantId = nowId()
   messages.value.push({ id: nowId(), role: 'user', content: text })
   messages.value.push({ id: assistantId, role: 'assistant', content: '正在理解问题、生成 SQL 并查询数据...', loading: true })
-  syncSession()
   await scrollBottom()
   loading.value = true
   try {
-    const result = (await api.consultAi({ question: text, domain: 'all' })) as AiResult
+    const result = (await api.consultAi({ question: text, domain: 'all', sessionId: session.id })) as AiResult & { sessionId?: string | number; title?: string }
     const answerMessage: Message = {
       id: assistantId,
       role: 'assistant',
@@ -252,7 +236,14 @@ const send = async () => {
     const index = messages.value.findIndex((item) => item.id === assistantId)
     if (index >= 0) messages.value[index] = answerMessage
     else messages.value.push(answerMessage)
-    syncSession()
+    const targetSession = currentSession()
+    if (targetSession) {
+      targetSession.title = result.title || text.slice(0, 40)
+      targetSession.updatedAt = Date.now()
+      targetSession.messages = [...messages.value]
+      sessions.value = [targetSession, ...sessions.value.filter((item) => String(item.id) !== String(targetSession.id))]
+    }
+    await loadSessions(result.sessionId || session.id)
     await scrollBottom()
   } catch (error: any) {
     const message = error?.message || 'AI咨询暂时不可用，请稍后重试。'
@@ -266,10 +257,10 @@ const send = async () => {
     const index = messages.value.findIndex((item) => item.id === assistantId)
     if (index >= 0) messages.value[index] = errorMessage
     else messages.value.push(errorMessage)
-    syncSession()
     ElMessage.error(message)
   } finally {
     loading.value = false
+    await scrollBottom()
   }
 }
 
@@ -279,11 +270,10 @@ const askSuggestion = (text: string) => {
 }
 
 const resetCurrent = () => {
-  messages.value = []
-  syncSession()
+  loadSessions(activeSessionId.value)
 }
 
-const formatTime = (value: number) => {
+const formatTime = (value: number | string) => {
   if (!value) return ''
   return new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
@@ -294,21 +284,26 @@ watch(activeSessionId, () => {
   scrollBottom()
 })
 
-onMounted(() => {
-  loadSessions()
+onMounted(async () => {
+  await loadSessions()
 })
 </script>
 
 <style scoped>
 .ai-consult-page {
-  min-height: calc(100vh - 96px);
+  height: calc(100vh - 96px);
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .consult-shell {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr);
   gap: 16px;
-  min-height: calc(100vh - 180px);
 }
 
 .panel {
@@ -320,7 +315,8 @@ onMounted(() => {
 .history-panel {
   display: flex;
   flex-direction: column;
-  min-height: 620px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .panel-head,
@@ -347,19 +343,33 @@ onMounted(() => {
 
 .history-list {
   flex: 1;
+  min-height: 0;
   padding: 12px;
 }
 
 .history-item {
   width: 100%;
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
   text-align: left;
   border: 1px solid transparent;
   background: transparent;
   border-radius: 8px;
-  padding: 12px;
+  padding: 10px;
   cursor: pointer;
   color: #1f2f49;
+}
+
+.history-content {
+  min-width: 0;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
 }
 
 .history-item.active,
@@ -379,15 +389,25 @@ onMounted(() => {
   font-size: 12px;
 }
 
+.history-delete {
+  opacity: 0;
+}
+
+.history-item:hover .history-delete,
+.history-item.active .history-delete {
+  opacity: 1;
+}
+
 .chat-panel {
   display: flex;
   flex-direction: column;
-  min-height: 620px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .message-area {
   flex: 1;
-  min-height: 420px;
+  min-height: 0;
   padding: 24px 20px;
 }
 
@@ -551,27 +571,6 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
-}
-
-.sql-collapse {
-  margin-top: 12px;
-  white-space: normal;
-}
-
-pre {
-  margin: 0;
-  padding: 12px;
-  overflow: auto;
-  border-radius: 6px;
-  background: #0f172a;
-  color: #dbeafe;
-}
-
-.execute-meta {
-  display: flex;
-  gap: 16px;
-  margin-top: 10px;
-  color: #71819a;
 }
 
 .input-bar {

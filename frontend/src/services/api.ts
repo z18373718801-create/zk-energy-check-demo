@@ -357,7 +357,10 @@ export const api = {
     }),
   getMenus: () => request('/menus'),
   getDashboard: () => request('/dashboard'),
-  consultAi: (payload: { question: string; domain: string }) =>
+  getAiSessions: () => request('/ai/sessions'),
+  createAiSession: () => request('/ai/sessions', { method: 'POST' }),
+  deleteAiSession: (id: string | number) => request(`/ai/sessions/${id}`, { method: 'DELETE' }),
+  consultAi: (payload: { question: string; domain: string; sessionId?: string | number }) =>
     request('/ai/consult', { method: 'POST', body: JSON.stringify(payload), skipGlobalLoading: true }),
   getCustomers: () => request('/customers'),
   getCustomerDetail: (id: number) => request(`/customers/${id}/detail`),
