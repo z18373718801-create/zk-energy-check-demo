@@ -55,6 +55,36 @@
           <el-empty v-else description="请选择报告后预览 PDF" />
         </div>
       </div>
+
+      <div class="panel panel-body report-ai-panel">
+        <div class="section-head">
+          <div>
+            <h3 class="panel-title">报告 AI 问答</h3>
+            <div class="panel-subtitle">回答仅基于当前报告内容</div>
+          </div>
+          <el-button link :disabled="!chatMessages.length || asking" @click="clearChat">清空当前会话</el-button>
+        </div>
+        <div class="chat-history">
+          <div v-for="message in chatMessages" :key="message.id" class="chat-message" :class="message.role">
+            <span>{{ message.role === 'user' ? '用户问题' : 'AI 回答' }}</span>
+            <p>{{ message.content }}</p>
+          </div>
+          <el-empty v-if="!chatMessages.length" :description="active?.id ? '可针对当前报告提问' : '请选择报告后提问'" />
+        </div>
+        <div class="chat-input">
+          <el-input
+            v-model="question"
+            type="textarea"
+            :rows="3"
+            maxlength="1000"
+            show-word-limit
+            :disabled="!active?.id || asking"
+            placeholder="请输入关于当前报告的问题"
+            @keydown.enter.exact.prevent="sendQuestion"
+          />
+          <el-button type="primary" :loading="asking" :disabled="!canAsk" @click="sendQuestion">发送</el-button>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -75,6 +105,12 @@ const currentPage = ref(1)
 const pdfUrl = ref('')
 const pdfLoading = ref(false)
 const pageSize = 8
+type ChatMessage = { id: number; role: 'user' | 'assistant'; content: string }
+const question = ref('')
+const asking = ref(false)
+const chatMessages = ref<ChatMessage[]>([])
+const chatSessionVersion = ref(0)
+const canAsk = computed(() => Boolean(active.value?.id && question.value.trim() && !asking.value))
 
 onMounted(async () => {
   rows.value = await api.getReports()
@@ -168,9 +204,11 @@ const setActive = async (report: any) => {
   if (!report) {
     active.value = undefined
     revokePdfUrl()
+    resetChatSession()
     return
   }
   moveToReportPage(report)
+  if (Number(active.value?.id) !== Number(report.id)) resetChatSession()
   active.value = report
   try {
     active.value = { ...report, ...(await api.getReport(Number(report.id))) }
@@ -205,6 +243,42 @@ const downloadReport = async () => {
   ElMessage.success('报告已下载')
 }
 
+const clearChat = () => {
+  chatMessages.value = []
+  question.value = ''
+}
+
+const resetChatSession = () => {
+  chatSessionVersion.value += 1
+  chatMessages.value = []
+  question.value = ''
+  asking.value = false
+}
+
+const sendQuestion = async () => {
+  if (!canAsk.value || !active.value?.id) return
+  const text = question.value.trim()
+  const reportId = Number(active.value.id)
+  const sessionVersion = chatSessionVersion.value
+  chatMessages.value.push({ id: Date.now(), role: 'user', content: text })
+  question.value = ''
+  asking.value = true
+  try {
+    const result: any = await api.askReport(reportId, text)
+    if (Number(active.value?.id) !== reportId || chatSessionVersion.value !== sessionVersion) return
+    chatMessages.value.push({ id: Date.now() + 1, role: 'assistant', content: result.answer || '当前报告中没有提供相关信息。' })
+  } catch (error: any) {
+    if (Number(active.value?.id) !== reportId || chatSessionVersion.value !== sessionVersion) return
+    const message = error?.message || '报告 AI 问答请求失败'
+    chatMessages.value.push({ id: Date.now() + 1, role: 'assistant', content: message })
+    ElMessage.error(message)
+  } finally {
+    if (Number(active.value?.id) === reportId && chatSessionVersion.value === sessionVersion) {
+      asking.value = false
+    }
+  }
+}
+
 const handleSearch = () => {
   ElMessage.success(`已筛选出 ${filtered.value.length} 份报告`)
 }
@@ -223,7 +297,7 @@ const resetSearch = () => {
 
 .report-workbench {
   display: grid;
-  grid-template-columns: 430px minmax(520px, 1fr);
+  grid-template-columns: 360px minmax(420px, 1fr) 360px;
   gap: 16px;
   align-items: start;
 }
@@ -323,6 +397,62 @@ const resetSearch = () => {
   height: 700px;
 }
 
+.report-ai-panel {
+  min-height: 760px;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 12px;
+}
+
+.chat-history {
+  min-height: 570px;
+  max-height: 570px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px;
+  border: 1px solid var(--zk-border);
+  border-radius: 8px;
+  background: #f6f8fb;
+}
+
+.chat-message {
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid var(--zk-border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.chat-message span {
+  color: var(--zk-muted);
+  font-size: 12px;
+}
+
+.chat-message p {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  color: #17325f;
+  word-break: break-word;
+}
+
+.chat-message.user {
+  border-color: var(--zk-primary);
+  background: var(--zk-primary-soft);
+}
+
+.chat-input {
+  display: grid;
+  gap: 10px;
+}
+
+.chat-input :deep(.el-button) {
+  justify-self: end;
+}
+
 @media (max-width: 1100px) {
   .report-workbench {
     grid-template-columns: 1fr;
@@ -335,6 +465,15 @@ const resetSearch = () => {
   .pdf-preview :deep(.el-empty) {
     min-height: 520px;
     height: 520px;
+  }
+
+  .report-ai-panel {
+    min-height: 520px;
+  }
+
+  .chat-history {
+    min-height: 320px;
+    max-height: 420px;
   }
 }
 </style>

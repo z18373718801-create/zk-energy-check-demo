@@ -3,6 +3,8 @@ package com.zkenergy.check.controller;
 import com.zkenergy.check.service.MapService;
 import com.zkenergy.check.service.DiagnosisService;
 import com.zkenergy.check.service.ReportService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,6 +22,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api")
 public class CrudController {
+    private static final Logger log = LoggerFactory.getLogger(CrudController.class);
     private final MapService mapService;
     private final DiagnosisService diagnosisService;
     private final ReportService reportService;
@@ -214,7 +217,17 @@ public class CrudController {
 
     @PostMapping("/check-tasks/{id}/run")
     public Map<String, Object> runCheckTask(@PathVariable long id) {
-        return diagnosisService.runTask(id);
+        Map<String, Object> result = diagnosisService.runTask(id);
+        try {
+            Map<String, Object> report = reportService.generateForTask(id);
+            result.put("autoReport", report);
+            result.put("autoReportStatus", "success");
+        } catch (Exception ex) {
+            log.warn("Auto report generation failed for checkTaskId={}: {}", id, ex.getMessage(), ex);
+            result.put("autoReportStatus", "failed");
+            result.put("autoReportMessage", "诊断已完成，但自动生成报告失败，请使用生成报告按钮重试。");
+        }
+        return result;
     }
 
     @GetMapping("/check-tasks/{id}/result")

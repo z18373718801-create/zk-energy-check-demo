@@ -379,6 +379,7 @@ export const api = {
     request(`/reports/${id}/conclusion`, { method: 'PUT', body: JSON.stringify({ conclusion }) }),
   getReportPreview: (id: number) => textRequest(`/reports/${id}/preview`),
   getReportPdfBlob: (id: number) => blobRequest(`/reports/${id}/pdf`),
+  askReport: (id: number, question: string) => request(`/reports/${id}/ask`, { method: 'POST', body: JSON.stringify({ question }) }),
   openReportPdf: (id: number) => openBlob(`/reports/${id}/pdf`),
   downloadReport: (id: number, filename = '体检报告.pdf') => saveBlob(`/reports/${id}/download`, filename),
   getProjectSuggestions: () => request('/project-suggestions'),

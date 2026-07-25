@@ -17,3 +17,10 @@ spring:
 logging:
   level:
     com.zkenergy.check: INFO
+
+ai:
+  enabled: ${AI_ENABLED:false}
+  chat-url: ${AI_CHAT_URL:}
+  api-key: ${AI_API_KEY:}
+  model: ${AI_MODEL:}
+  max-context-length: ${AI_MAX_CONTEXT_LENGTH:20000}

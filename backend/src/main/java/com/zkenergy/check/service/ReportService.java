@@ -3,9 +3,11 @@ package com.zkenergy.check.service;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -16,7 +18,6 @@ import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -36,7 +37,7 @@ public class ReportService {
                 .filter(row -> String.valueOf(reportId).equals(String.valueOf(row.get("id"))))
                 .collect(Collectors.toList());
         if (reports.isEmpty()) {
-            throw new IllegalArgumentException("报告不存在");
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "报告不存在");
         }
         return reports.get(0);
     }
@@ -60,10 +61,69 @@ public class ReportService {
         Map<String, Object> task = rawTask(taskId);
         List<Long> existing = jdbcTemplate.queryForList("SELECT id FROM report_record WHERE check_task_id = ? AND deleted = 0 ORDER BY id DESC LIMIT 1", Long.class, taskId);
         long reportId = existing.isEmpty() ? createReport(task) : existing.get(0);
-        refreshSections(reportId, task);
+        refreshDetailedSections(reportId, task);
+        Map<String, Object> result = resultForTaskOrEmpty(number(task.get("id")));
+        jdbcTemplate.update(
+                "UPDATE report_record SET conclusion = ?, generated_at = CURRENT_TIMESTAMP, status_code = 'ready', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted = 0",
+                value(result.get("summary")),
+                reportId);
         jdbcTemplate.update("UPDATE check_task SET status_code = 'reported', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted = 0", taskId);
         generatePdf(reportId);
         return getReport(reportId);
+    }
+
+    public String buildReportContext(long reportId) {
+        return buildReportContext(reportId, 20000);
+    }
+
+    public String buildReportContext(long reportId, int maxLength) {
+        int limit = Math.max(1000, maxLength);
+        Map<String, Object> report = getReport(reportId);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> sections = (List<Map<String, Object>>) report.getOrDefault("sections", List.of());
+
+        Map<String, Object> task = null;
+        Map<String, Object> result = Map.of("summary", fallback(report.get("conclusion")));
+        List<Map<String, Object>> alerts = List.of();
+        List<Map<String, Object>> suggestions = List.of();
+        Object taskId = report.get("checkTaskId");
+        if (taskId != null) {
+            long id = number(taskId);
+            task = rawTask(id);
+            result = resultForTaskOrEmpty(id);
+            alerts = alertsForTask(id);
+            suggestions = suggestionsForTask(id);
+        }
+
+        List<String> priorityBlocks = List.of(
+                contextBlock("报告基本信息", String.join("\n",
+                        "报告ID：" + fallback(report.get("id")),
+                        "报告编号：" + fallback(report.get("reportNo")),
+                        "报告名称：" + fallback(report.get("name")),
+                        "诊断对象：" + fallback(report.get("objectName")),
+                        "报告类型：" + fallback(report.get("type")),
+                        "生成时间：" + fallback(report.get("createdAt")))),
+                contextBlock("总体结论", String.join("\n",
+                        "报告结论：" + fallback(report.get("conclusion")),
+                        "诊断结论：" + fallback(result.get("summary")),
+                        "数据质量：" + fallback(result.get("quality_grade_code")),
+                        "综合评分：" + fallback(result.get("score")),
+                        "诊断等级：" + fallback(result.get("grade_code")))),
+                contextBlock("异常问题", formatAlerts(alerts)),
+                contextBlock("节能建议", formatSuggestions(suggestions))
+        );
+
+        List<String> secondaryBlocks = new ArrayList<>();
+        if (task != null) {
+            secondaryBlocks.add(contextBlock("关联诊断任务和月度统计", String.join("\n",
+                    "任务名称：" + fallback(task.get("name")),
+                    "诊断周期：" + fallback(task.get("start_date")) + " 至 " + fallback(task.get("end_date")),
+                    "诊断状态：" + fallback(task.get("status_code")),
+                    "主要指标摘要：" + energySummary(task))));
+        }
+        secondaryBlocks.add(contextBlock("其他报告章节", otherSections(sections)));
+
+        return composeContext(priorityBlocks, secondaryBlocks, limit);
     }
 
     public String preview(long reportId) {
@@ -113,7 +173,7 @@ public class ReportService {
             String filename = "report-" + reportId + ".pdf";
             Path file = dir.resolve(filename);
             Files.write(file, pdf);
-            long fileId = insertFile(filename, String.valueOf(report.get("name")) + ".pdf", pdf.length, file.toString());
+            long fileId = saveReportFile(reportId, filename, String.valueOf(report.get("name")) + ".pdf", pdf.length, file.toString());
             jdbcTemplate.update("UPDATE report_record SET file_resource_id = ?, status_code = 'ready', updated_at = CURRENT_TIMESTAMP WHERE id = ?", fileId, reportId);
         } catch (Exception ex) {
             throw new IllegalStateException("生成PDF失败：" + ex.getMessage(), ex);
@@ -146,7 +206,7 @@ public class ReportService {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement(
-                    "INSERT INTO report_record (report_no, name, type_code, check_task_id, object_type, building_id, enterprise_id, engineer_id, status_code, conclusion, generated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 3, 'ready', ?, '2026-06-25 10:00:00')",
+                    "INSERT INTO report_record (report_no, name, type_code, check_task_id, object_type, building_id, enterprise_id, engineer_id, status_code, conclusion, generated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 3, 'ready', ?, CURRENT_TIMESTAMP)",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, reportNo);
             ps.setString(2, objectName + "能效诊断报告");
@@ -161,19 +221,30 @@ public class ReportService {
         return keyHolder.getKey() == null ? 0L : keyHolder.getKey().longValue();
     }
 
-    private void refreshSections(long reportId, Map<String, Object> task) {
+    private void refreshDetailedSections(long reportId, Map<String, Object> task) {
         jdbcTemplate.update("UPDATE report_section SET deleted = 1 WHERE report_id = ?", reportId);
-        Map<String, Object> result = resultForTask(number(task.get("id")));
+        long taskId = number(task.get("id"));
+        Map<String, Object> result = resultForTaskOrEmpty(taskId);
         String objectName = objectName(task);
+        String basicInfo = String.join("\n",
+                "任务名称：" + fallback(task.get("name")),
+                "诊断对象：" + objectName,
+                "对象类型：" + fallback(task.get("object_type")),
+                "诊断周期：" + fallback(task.get("start_date")) + " 至 " + fallback(task.get("end_date")),
+                "诊断时间：" + fallback(task.get("finished_at")),
+                "报告编号：" + fallback(reportNo(reportId)));
+        String overview = String.join("\n",
+                "总体结论：" + fallback(result.get("summary")),
+                "数据质量：" + fallback(result.get("quality_grade_code")),
+                "综合评分：" + fallback(result.get("score")),
+                "诊断等级：" + fallback(result.get("grade_code")),
+                "主要指标摘要：" + energySummary(task));
         List<String[]> sections = List.of(
-                new String[]{"cover", "封面", objectName + "能效诊断报告，统计截止日期为2026-06-25。"},
-                new String[]{"object", "体检对象说明", objectName + "已完成对象建档、设备测点维护和能耗数据接入。"},
-                new String[]{"quality", "数据质量评价", "数据质量等级：" + value(result.get("quality_grade_code")) + "，可支撑本次诊断分析。"},
-                new String[]{"energy", "能源消费总览", "本报告汇总用电、用水、用气、碳排估算和费用信息，用于识别重点能耗环节。"},
-                new String[]{"alerts", "异常问题清单", "本次诊断形成异常问题，可在异常问题清单页面继续确认、整改和导出。"},
-                new String[]{"score", "建筑能效评分", "综合评分：" + value(result.get("score")) + "，等级：" + value(result.get("grade_code")) + "。"},
-                new String[]{"projects", "推荐项目", "系统已根据异常问题生成节能项目建议，建议优先推进高潜力项目。"},
-                new String[]{"conclusion", "诊断结论", value(result.get("summary"))}
+                new String[]{"basic", "基本信息", basicInfo},
+                new String[]{"overview", "诊断结果概览", overview},
+                new String[]{"alerts", "异常问题", formatAlerts(alertsForTask(taskId))},
+                new String[]{"projects", "节能建议", formatSuggestions(suggestionsForTask(taskId))},
+                new String[]{"conclusion", "诊断结论", fallback(result.get("summary"))}
         );
         int sort = 1;
         for (String[] section : sections) {
@@ -182,9 +253,239 @@ public class ReportService {
         }
     }
 
-    private Map<String, Object> resultForTask(long taskId) {
+    private Map<String, Object> resultForTaskOrEmpty(long taskId) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("SELECT * FROM check_result WHERE check_task_id = ? AND deleted = 0 ORDER BY id DESC LIMIT 1", taskId);
-        return rows.isEmpty() ? Map.of("score", 78, "grade_code", "B", "quality_grade_code", "B", "summary", "该对象存在阶段性用能偏高现象，建议结合运维计划复核。") : rows.get(0);
+        return rows.isEmpty() ? Map.of("summary", "暂无相关数据") : rows.get(0);
+    }
+
+    private List<Map<String, Object>> alertsForTask(long taskId) {
+        return jdbcTemplate.queryForList(
+                "SELECT a.alert_no, COALESCE(r.name, r.code, a.alert_type_code) AS alert_name, a.severity_code, a.basis, a.suggestion, h.hit_value, h.threshold_value " +
+                        "FROM diagnosis_alert a LEFT JOIN diagnosis_rule r ON r.id = a.rule_id AND r.deleted = 0 " +
+                        "LEFT JOIN check_rule_hit h ON h.check_task_id = a.check_task_id AND h.rule_id = a.rule_id AND h.deleted = 0 " +
+                        "WHERE a.check_task_id = ? AND a.deleted = 0 ORDER BY a.id",
+                taskId);
+    }
+
+    private List<Map<String, Object>> suggestionsForTask(long taskId) {
+        return jdbcTemplate.queryForList(
+                "SELECT name, project_type_code, measure_code, priority_code, estimated_saving, estimated_saving_unit, estimated_rate, payback_period, saving_potential_code, investment_level_code " +
+                        "FROM project_suggestion WHERE check_task_id = ? AND deleted = 0 ORDER BY id",
+                taskId);
+    }
+
+    private String energySummary(Map<String, Object> task) {
+        String objectType = value(task.get("object_type"));
+        String idColumn = "enterprise".equals(objectType) ? "enterprise_id" : "building_id";
+        Object objectId = "enterprise".equals(objectType) ? task.get("enterprise_id") : task.get("building_id");
+        if (objectId == null) {
+            return "暂无相关数据";
+        }
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT COUNT(*) AS row_count, COALESCE(SUM(electricity),0) AS electricity, COALESCE(SUM(water),0) AS water, COALESCE(SUM(gas),0) AS gas, COALESCE(SUM(carbon),0) AS carbon, COALESCE(SUM(energy_cost),0) AS energy_cost " +
+                        "FROM energy_monthly_stat WHERE deleted = 0 AND object_type = ? AND " + idColumn + " = ? AND stat_month BETWEEN ? AND ?",
+                objectType,
+                objectId,
+                monthValue(task.get("start_date")),
+                monthValue(task.get("end_date")));
+        if (rows.isEmpty() || numberValue(rows.get(0).get("row_count")) == 0L) {
+            return "暂无相关数据";
+        }
+        Map<String, Object> row = rows.get(0);
+        return "用电量：" + value(row.get("electricity")) + " kWh；用水量：" + value(row.get("water")) +
+                " m3；用气量：" + value(row.get("gas")) + "；碳排放：" + value(row.get("carbon")) +
+                "；能源费用：" + value(row.get("energy_cost"));
+    }
+
+    private String formatAlerts(List<Map<String, Object>> alerts) {
+        if (alerts.isEmpty()) {
+            return "暂无相关数据";
+        }
+        List<String> lines = new ArrayList<>();
+        int index = 1;
+        for (Map<String, Object> alert : alerts) {
+            lines.add(index++ + ". 异常名称：" + fallback(alert.get("alert_name")) +
+                    "；异常等级：" + fallback(alert.get("severity_code")) +
+                    "；异常描述：" + fallback(alert.get("basis")) +
+                    "；相关数值：" + valueWithThreshold(alert.get("hit_value"), alert.get("threshold_value")) +
+                    "；建议：" + fallback(alert.get("suggestion")));
+        }
+        return String.join("\n", lines);
+    }
+
+    private String formatSuggestions(List<Map<String, Object>> suggestions) {
+        if (suggestions.isEmpty()) {
+            return "暂无相关数据";
+        }
+        List<String> lines = new ArrayList<>();
+        int index = 1;
+        for (Map<String, Object> suggestion : suggestions) {
+            lines.add(index++ + ". 建议名称：" + fallback(suggestion.get("name")) +
+                    "；建议内容：" + fallback(suggestion.get("measure_code")) +
+                    "；优先级：" + fallback(suggestion.get("priority_code")) +
+                    "；预计节能量：" + savingText(suggestion) +
+                    "；预计收益/投资回收：" + paybackText(suggestion));
+        }
+        return String.join("\n", lines);
+    }
+
+    private void appendRows(StringBuilder builder, String title, List<Map<String, Object>> rows) {
+        appendLine(builder, "");
+        appendLine(builder, title);
+        if (rows.isEmpty()) {
+            appendLine(builder, "暂无相关数据");
+            return;
+        }
+        for (Map<String, Object> row : rows) {
+            appendLine(builder, row.entrySet().stream()
+                    .map(entry -> entry.getKey() + "：" + value(entry.getValue()))
+                    .collect(Collectors.joining("；")));
+        }
+    }
+
+    private String contextBlock(String title, String content) {
+        return title + "\n" + fallback(content);
+    }
+
+    private String otherSections(List<Map<String, Object>> sections) {
+        List<String> rows = new ArrayList<>();
+        for (Map<String, Object> section : sections) {
+            if (isPrioritySection(section)) {
+                continue;
+            }
+            rows.add("章节：" + fallback(section.get("title")) + "\n" + fallback(section.get("content")));
+        }
+        return rows.isEmpty() ? "暂无相关数据" : String.join("\n\n", rows);
+    }
+
+    private boolean isPrioritySection(Map<String, Object> section) {
+        String code = firstText(section.get("sectionCode"), section.get("section_code"), section.get("code"));
+        String title = value(section.get("title"));
+        return List.of("basic", "overview", "alerts", "projects", "conclusion").contains(code)
+                || List.of("基本信息", "诊断结果概览", "异常问题", "节能建议", "诊断结论").contains(title);
+    }
+
+    private String composeContext(List<String> priorityBlocks, List<String> secondaryBlocks, int maxLength) {
+        StringBuilder builder = new StringBuilder();
+        int priorityBudget = Math.max(800, maxLength * 80 / 100);
+        priorityBudget = Math.min(priorityBudget, maxLength);
+        int[] weights = {2, 2, 3, 3};
+        for (int i = 0; i < priorityBlocks.size(); i++) {
+            int blockLimit = Math.max(80, priorityBudget * weights[Math.min(i, weights.length - 1)] / 10);
+            appendContextBlock(builder, priorityBlocks.get(i), blockLimit, maxLength);
+        }
+        for (String block : secondaryBlocks) {
+            int remaining = maxLength - builder.length();
+            if (remaining <= 0) {
+                appendOmittedNotice(builder, maxLength);
+                break;
+            }
+            appendContextBlock(builder, block, remaining, maxLength);
+        }
+        return builder.toString().trim();
+    }
+
+    private void appendContextBlock(StringBuilder builder, String block, int blockLimit, int maxLength) {
+        String prefix = builder.length() == 0 ? "" : "\n\n";
+        int available = maxLength - builder.length() - prefix.length();
+        if (available <= 0) {
+            return;
+        }
+        int limit = Math.max(1, Math.min(blockLimit, available));
+        builder.append(prefix).append(limitWithNotice(block, limit));
+    }
+
+    private String limitWithNotice(String text, int maxLength) {
+        if (text.length() <= maxLength) {
+            return text;
+        }
+        String notice = "\n[部分次要内容因长度限制已省略]";
+        if (maxLength <= notice.length() + 1) {
+            return safeSubstring(text, maxLength);
+        }
+        return safeSubstring(text, maxLength - notice.length()) + notice;
+    }
+
+    private void appendOmittedNotice(StringBuilder builder, int maxLength) {
+        String notice = "\n\n[部分次要内容因长度限制已省略]";
+        if (builder.length() + notice.length() <= maxLength) {
+            builder.append(notice);
+        }
+    }
+
+    private String safeSubstring(String text, int maxLength) {
+        int end = Math.min(Math.max(maxLength, 0), text.length());
+        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) {
+            end--;
+        }
+        return text.substring(0, end);
+    }
+
+    private String firstText(Object... values) {
+        for (Object current : values) {
+            String text = value(current);
+            if (StringUtils.hasText(text)) {
+                return text;
+            }
+        }
+        return "";
+    }
+
+    private void appendLine(StringBuilder builder, String line) {
+        builder.append(line).append('\n');
+    }
+
+    private String reportNo(long reportId) {
+        List<String> rows = jdbcTemplate.queryForList("SELECT report_no FROM report_record WHERE id = ? AND deleted = 0", String.class, reportId);
+        return rows.isEmpty() ? "" : rows.get(0);
+    }
+
+    private String monthValue(Object value) {
+        String text = value(value);
+        return text.length() >= 7 ? text.substring(0, 7) : text;
+    }
+
+    private long numberValue(Object value) {
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        if (!StringUtils.hasText(value(value))) {
+            return 0L;
+        }
+        return Long.parseLong(value(value));
+    }
+
+    private String fallback(Object value) {
+        String text = value(value);
+        return StringUtils.hasText(text) ? text : "暂无相关数据";
+    }
+
+    private String valueWithThreshold(Object value, Object threshold) {
+        if (!StringUtils.hasText(value(value))) {
+            return "暂无相关数据";
+        }
+        if (!StringUtils.hasText(value(threshold))) {
+            return value(value);
+        }
+        return value(value) + "，阈值：" + value(threshold);
+    }
+
+    private String savingText(Map<String, Object> suggestion) {
+        if (!StringUtils.hasText(value(suggestion.get("estimated_saving")))) {
+            return "暂无相关数据";
+        }
+        return value(suggestion.get("estimated_saving")) + " " + value(suggestion.get("estimated_saving_unit"));
+    }
+
+    private String paybackText(Map<String, Object> suggestion) {
+        List<String> parts = new ArrayList<>();
+        if (StringUtils.hasText(value(suggestion.get("estimated_rate")))) {
+            parts.add("节能率：" + value(suggestion.get("estimated_rate")) + "%");
+        }
+        if (StringUtils.hasText(value(suggestion.get("payback_period")))) {
+            parts.add("回收期：" + value(suggestion.get("payback_period")) + "年");
+        }
+        return parts.isEmpty() ? "暂无相关数据" : String.join("；", parts);
     }
 
     private Map<String, Object> rawTask(long taskId) {
@@ -199,6 +500,33 @@ public class ReportService {
         if (id == null) return "综合对象";
         List<String> names = jdbcTemplate.queryForList("SELECT name FROM " + table + " WHERE id = ? AND deleted = 0", String.class, id);
         return names.isEmpty() ? "综合对象" : names.get(0);
+    }
+
+    private long saveReportFile(long reportId, String filename, String originalName, long size, String path) {
+        List<Long> fileIds = jdbcTemplate.queryForList(
+                "SELECT file_resource_id FROM report_record WHERE id = ? AND deleted = 0 AND file_resource_id IS NOT NULL",
+                Long.class,
+                reportId);
+        if (!fileIds.isEmpty()) {
+            long fileId = fileIds.get(0);
+            Long validCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM file_resource WHERE id = ? AND deleted = 0", Long.class, fileId);
+            Long sharedCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM report_record WHERE file_resource_id = ? AND id <> ? AND deleted = 0", Long.class, fileId, reportId);
+            if (validCount != null && validCount > 0 && (sharedCount == null || sharedCount == 0)) {
+                updateFile(fileId, filename, originalName, size, path);
+                return fileId;
+            }
+        }
+        return insertFile(filename, originalName, size, path);
+    }
+
+    private void updateFile(long fileId, String filename, String originalName, long size, String path) {
+        jdbcTemplate.update(
+                "UPDATE file_resource SET file_name = ?, original_name = ?, file_type = 'pdf', file_size = ?, storage_path = ?, business_type_code = 'report', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted = 0",
+                filename,
+                originalName,
+                size,
+                path,
+                fileId);
     }
 
     private long insertFile(String filename, String originalName, long size, String path) {
