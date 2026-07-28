@@ -22,8 +22,6 @@ public class MapService {
     private static final String DISPLAY_START_DATE = "2026-01-01";
     private static final String DISPLAY_START_MONTH = "2026-01";
     private static final String DISPLAY_END_DATE = "2026-06-25";
-    private static final String DISPLAY_END_DATETIME = "2026-06-25 23:59:59";
-    private static final String DISPLAY_END_MONTH = "2026-06";
     private static final Set<String> ALLOWED_ROLE_NAMES = Set.of("系统管理员", "项目经理", "能效工程师");
     private final JdbcTemplate jdbcTemplate;
     private final NamedParameterJdbcTemplate namedJdbcTemplate;
@@ -201,24 +199,28 @@ public class MapService {
     }
 
     public List<Map<String, Object>> monthlyEnergy() {
+        String endMonth = latestDataMonth();
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                 "SELECT stat_month AS month, " +
                         "SUM(electricity) AS electricity, SUM(water) AS water, SUM(gas) AS gas, SUM(carbon) AS carbon " +
                         "FROM energy_monthly_stat WHERE deleted = 0 AND stat_month BETWEEN ? AND ? GROUP BY stat_month ORDER BY stat_month",
                 DISPLAY_START_MONTH,
-                DISPLAY_END_MONTH);
+                endMonth);
         return camelizeRows(rows);
     }
 
     public List<Map<String, Object>> hourlyEnergy() {
+        String endDate = latestDataDate();
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                 "SELECT DATE_FORMAT(stat_date, '%Y-%m-%d') AS time, " +
                         "SUM(electricity) AS electricity, SUM(water) AS water, SUM(gas) AS gas " +
                         "FROM energy_daily_stat WHERE deleted = 0 " +
-                        "AND stat_date <= '" + DISPLAY_END_DATE + "' " +
+                        "AND stat_date <= ? " +
                         "AND stat_date >= '" + DISPLAY_START_DATE + "' " +
-                        "AND stat_date >= DATE_SUB((SELECT MAX(stat_date) FROM energy_daily_stat WHERE deleted = 0 AND stat_date <= '" + DISPLAY_END_DATE + "'), INTERVAL 29 DAY) " +
-                        "GROUP BY stat_date ORDER BY stat_date");
+                        "AND stat_date >= DATE_SUB((SELECT MAX(stat_date) FROM energy_daily_stat WHERE deleted = 0 AND stat_date <= ?), INTERVAL 29 DAY) " +
+                        "GROUP BY stat_date ORDER BY stat_date",
+                endDate,
+                endDate);
         return camelizeRows(rows);
     }
 
@@ -226,6 +228,7 @@ public class MapService {
         List<Map<String, Object>> monthly = monthlyEnergy();
         List<Map<String, Object>> alerts = list("diagnosis_alert", "id DESC");
         Map<String, Object> result = new LinkedHashMap<>();
+        result.put("updateTime", latestDashboardUpdateTime());
         result.put("metrics", Arrays.asList(
                 metric("客户数量", count("customer"), "家", "+12%"),
                 metric("建筑数量", count("building"), "栋", "+8%"),
@@ -246,10 +249,44 @@ public class MapService {
         result.put("carbonTotal", latestMonthTotal("carbon"));
         result.put("alertDistribution", grouped("SELECT type AS name, COUNT(*) AS value FROM (" +
                 "SELECT CASE alert_type_code WHEN 'electricity' THEN '用电异常' WHEN 'water' THEN '用水异常' WHEN 'building' THEN '建筑异常' WHEN 'enterprise' THEN '企业异常' ELSE alert_type_code END AS type " +
-                "FROM diagnosis_alert WHERE deleted = 0 AND (occurred_at IS NULL OR occurred_at <= '" + DISPLAY_END_DATETIME + "')) t GROUP BY type ORDER BY value DESC"));
-        result.put("gradeDistribution", grouped("SELECT grade_code AS name, COUNT(*) AS value FROM energy_profile WHERE deleted = 0 AND (generated_at IS NULL OR generated_at <= '" + DISPLAY_END_DATETIME + "') GROUP BY grade_code ORDER BY grade_code"));
+                "FROM diagnosis_alert WHERE deleted = 0) t GROUP BY type ORDER BY value DESC"));
+        result.put("gradeDistribution", grouped("SELECT grade_code AS name, COUNT(*) AS value FROM energy_profile WHERE deleted = 0 GROUP BY grade_code ORDER BY grade_code"));
         result.put("buildingRank", energyRank("building"));
         result.put("enterpriseRank", energyRank("enterprise"));
+        return result;
+    }
+
+    public Map<String, Object> customerDetail(long customerId) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        Map<String, Object> customer = customers().stream()
+                .filter(row -> String.valueOf(customerId).equals(String.valueOf(row.get("id"))))
+                .findFirst()
+                .orElse(Map.of());
+        List<Map<String, Object>> customerBuildings = buildings().stream()
+                .filter(row -> String.valueOf(customerId).equals(String.valueOf(row.get("customerId"))))
+                .collect(Collectors.toList());
+        List<Map<String, Object>> customerEnterprises = enterprises().stream()
+                .filter(row -> String.valueOf(customerId).equals(String.valueOf(row.get("customerId"))))
+                .collect(Collectors.toList());
+        Set<String> buildingIds = customerBuildings.stream().map(row -> String.valueOf(row.get("id"))).collect(Collectors.toSet());
+        Set<String> enterpriseIds = customerEnterprises.stream().map(row -> String.valueOf(row.get("id"))).collect(Collectors.toSet());
+        List<Map<String, Object>> customerDevices = devices().stream()
+                .filter(row -> {
+                    String objectType = String.valueOf(row.get("objectType"));
+                    String objectId = String.valueOf(row.get("objectId"));
+                    return ("建筑".equals(objectType) || "building".equals(objectType)) && buildingIds.contains(objectId)
+                            || ("企业".equals(objectType) || "enterprise".equals(objectType)) && enterpriseIds.contains(objectId);
+                })
+                .collect(Collectors.toList());
+        Set<String> deviceIds = customerDevices.stream().map(row -> String.valueOf(row.get("id"))).collect(Collectors.toSet());
+        List<Map<String, Object>> customerMeasurePoints = measurePoints().stream()
+                .filter(row -> deviceIds.contains(String.valueOf(row.get("deviceId"))))
+                .collect(Collectors.toList());
+        result.put("customer", customer);
+        result.put("buildings", customerBuildings);
+        result.put("enterprises", customerEnterprises);
+        result.put("devices", customerDevices);
+        result.put("measurePoints", customerMeasurePoints);
         return result;
     }
 
@@ -277,7 +314,7 @@ public class MapService {
                         grouped(dictGroupedSql("measure_point", "energy_type", "energy_type_code")));
             case "users":
                 return summary(
-                        Arrays.asList(metric("用户总数", count("sys_user"), "人", "实时统计"), metric("启用用户", countWhere("sys_user", "status_code = 'enabled'"), "人", "实时统计"), metric("角色数量", count("sys_role"), "类", "实时统计"), metric("今日登录", countWhere("sys_user", "DATE(last_login_at) = '" + DISPLAY_END_DATE + "'"), "人", "截止日统计")),
+                        Arrays.asList(metric("用户总数", count("sys_user"), "人", "实时统计"), metric("启用用户", countWhere("sys_user", "status_code = 'enabled'"), "人", "实时统计"), metric("角色数量", count("sys_role"), "类", "实时统计"), metric("今日登录", countWhere("sys_user", "DATE(last_login_at) = '" + latestDataDate() + "'"), "人", "截止日统计")),
                         grouped("SELECT CASE status_code WHEN 'enabled' THEN '启用' WHEN 'disabled' THEN '停用' ELSE status_code END AS name, COUNT(*) AS value FROM sys_user WHERE deleted = 0 GROUP BY status_code"));
             case "roles":
                 return summary(
@@ -321,7 +358,7 @@ public class MapService {
                         buildingId,
                         enterpriseId,
                         "electricity",
-                        java.sql.Timestamp.valueOf("2026-06-17 00:00:00"),
+                        java.sql.Timestamp.valueOf(latestDataDate() + " 00:00:00"),
                         "medium",
                         "夜间用电占比高于系统阈值",
                         "建议核查夜间运行设备并优化非工作时段策略",
@@ -340,6 +377,7 @@ public class MapService {
     }
 
     private List<Map<String, Object>> buildings() {
+        String endDateTime = latestDataDateTime();
         return camelizeRows(jdbcTemplate.queryForList(
                 "SELECT b.id, b.customer_id, c.name AS customer_name, b.name, " + dictLabel("building_type", "b.type_code") + " AS type, b.area, b.floors, b.user_count AS users, b.open_time, " +
                         "CASE b.ac_type_code WHEN 'split' THEN '分体空调' WHEN 'vrf' THEN '多联机' WHEN 'central' THEN '中央空调' ELSE b.ac_type_code END AS ac_type, " +
@@ -347,16 +385,17 @@ public class MapService {
                         "b.has_sub_metering AS metering, b.has_water_meter AS water_meter, " +
                         "COALESCE(p.score, 75) AS score, COALESCE(p.grade_code, 'B') AS grade " +
                         "FROM building b LEFT JOIN customer c ON c.id = b.customer_id LEFT JOIN energy_profile p ON p.id = (" +
-                        "SELECT p2.id FROM energy_profile p2 WHERE p2.object_type = 'building' AND p2.building_id = b.id AND p2.deleted = 0 AND (p2.generated_at IS NULL OR p2.generated_at <= '" + DISPLAY_END_DATETIME + "') ORDER BY p2.generated_at DESC, p2.id DESC LIMIT 1" +
+                        "SELECT p2.id FROM energy_profile p2 WHERE p2.object_type = 'building' AND p2.building_id = b.id AND p2.deleted = 0 AND (p2.generated_at IS NULL OR p2.generated_at <= '" + endDateTime + "') ORDER BY p2.generated_at DESC, p2.id DESC LIMIT 1" +
                         ") WHERE b.deleted = 0 ORDER BY b.id"));
     }
 
     private List<Map<String, Object>> enterprises() {
+        String endDateTime = latestDataDateTime();
         return camelizeRows(jdbcTemplate.queryForList(
                 "SELECT e.id, e.customer_id, c.name AS customer_name, e.name, " + dictLabel("enterprise_industry", "e.industry_code") + " AS industry, e.product, e.output_value, e.output_amount, e.area, " +
                         "e.employee_count AS employees, e.energy_types, e.key_devices, COALESCE(p.score, 75) AS score, COALESCE(p.grade_code, 'B') AS grade " +
                         "FROM enterprise e LEFT JOIN customer c ON c.id = e.customer_id LEFT JOIN energy_profile p ON p.id = (" +
-                        "SELECT p2.id FROM energy_profile p2 WHERE p2.object_type = 'enterprise' AND p2.enterprise_id = e.id AND p2.deleted = 0 AND (p2.generated_at IS NULL OR p2.generated_at <= '" + DISPLAY_END_DATETIME + "') ORDER BY p2.generated_at DESC, p2.id DESC LIMIT 1" +
+                        "SELECT p2.id FROM energy_profile p2 WHERE p2.object_type = 'enterprise' AND p2.enterprise_id = e.id AND p2.deleted = 0 AND (p2.generated_at IS NULL OR p2.generated_at <= '" + endDateTime + "') ORDER BY p2.generated_at DESC, p2.id DESC LIMIT 1" +
                         ") WHERE e.deleted = 0 ORDER BY e.id"));
     }
 
@@ -389,9 +428,10 @@ public class MapService {
     }
 
     private List<Map<String, Object>> checkTasks() {
+        String endDate = latestDataDate();
         return camelizeRows(jdbcTemplate.queryForList(
                 "SELECT t.id, t.task_no, t.name, t.object_type, t.building_id, t.enterprise_id, " +
-                        "COALESCE(b.name, e.name) AS object_name, t.start_date, CASE WHEN t.end_date > '" + DISPLAY_END_DATE + "' THEN '" + DISPLAY_END_DATE + "' ELSE t.end_date END AS end_date, " +
+                        "COALESCE(b.name, e.name) AS object_name, t.start_date, CASE WHEN t.end_date > '" + endDate + "' THEN '" + endDate + "' ELSE t.end_date END AS end_date, " +
                         "COALESCE(r.quality_grade_code, q.grade_code, 'B') AS quality_grade, t.score, t.grade_code AS grade, " +
                         "CASE t.status_code WHEN 'not_started' THEN '未开始' WHEN 'running' THEN '运行中' WHEN 'completed' THEN '已完成' WHEN 'reported' THEN '已生成报告' ELSE t.status_code END AS status " +
                         "FROM check_task t " +
@@ -399,7 +439,7 @@ public class MapService {
                         "LEFT JOIN enterprise e ON e.id = t.enterprise_id " +
                         "LEFT JOIN data_quality_check q ON q.id = t.quality_check_id " +
                         "LEFT JOIN check_result r ON r.check_task_id = t.id AND r.deleted = 0 " +
-                        "WHERE t.deleted = 0 AND (t.start_date IS NULL OR t.start_date <= '" + DISPLAY_END_DATE + "') ORDER BY t.id DESC"));
+                        "WHERE t.deleted = 0 AND (t.start_date IS NULL OR t.start_date <= '" + endDate + "') ORDER BY t.id DESC"));
     }
 
     private List<Map<String, Object>> alerts() {
@@ -421,7 +461,7 @@ public class MapService {
         List<Map<String, Object>> rows = camelizeRows(jdbcTemplate.queryForList(
                 "SELECT r.id, r.report_no, r.check_task_id, r.name, " +
                         "CASE r.type_code WHEN 'building_check' THEN '建筑体检报告' WHEN 'enterprise_check' THEN '企业体检报告' WHEN 'monthly_brief' THEN '月度能源简报' ELSE r.type_code END AS type, " +
-                        "COALESCE(b.name, e.name) AS object_name, t.name AS task_name, u.real_name AS engineer, DATE_FORMAT(CASE WHEN r.generated_at > '" + DISPLAY_END_DATETIME + "' THEN '" + DISPLAY_END_DATETIME + "' ELSE r.generated_at END, '%Y-%m-%d') AS created_at, " +
+                        "COALESCE(b.name, e.name) AS object_name, t.name AS task_name, u.real_name AS engineer, DATE_FORMAT(r.generated_at, '%Y-%m-%d') AS created_at, " +
                         "r.conclusion, CASE r.status_code WHEN 'ready' THEN '可下载' WHEN 'reviewing' THEN '待复核' WHEN 'draft' THEN '草稿' ELSE r.status_code END AS status " +
                         "FROM report_record r " +
                         "LEFT JOIN check_task t ON t.id = r.check_task_id " +
@@ -462,13 +502,15 @@ public class MapService {
     }
 
     public List<Map<String, Object>> energyProfiles(String objectType) {
+        String endDate = latestDataDate();
+        String endDateTime = latestDataDateTime();
         List<Map<String, Object>> rows = camelizeRows(jdbcTemplate.queryForList(
                 "SELECT p.id, p.profile_no, p.object_type, p.building_id, p.enterprise_id, COALESCE(b.name, e.name) AS object_name, " +
                         "COALESCE(b.name, e.name) AS name, c.name AS customer_name, " +
-                        "CASE WHEN p.stat_start_date > '" + DISPLAY_END_DATE + "' THEN '" + DISPLAY_END_DATE + "' ELSE p.stat_start_date END AS stat_start_date, " +
-                        "CASE WHEN p.stat_end_date > '" + DISPLAY_END_DATE + "' THEN '" + DISPLAY_END_DATE + "' ELSE p.stat_end_date END AS stat_end_date, p.score, p.grade_code AS grade, " +
+                        "CASE WHEN p.stat_start_date > '" + endDate + "' THEN '" + endDate + "' ELSE p.stat_start_date END AS stat_start_date, " +
+                        "CASE WHEN p.stat_end_date > '" + endDate + "' THEN '" + endDate + "' ELSE p.stat_end_date END AS stat_end_date, p.score, p.grade_code AS grade, " +
                         "p.quality_grade_code, p.annual_electricity, p.annual_water, p.annual_gas, p.annual_carbon, p.night_ratio, p.weekend_ratio, " +
-                        "p.conclusion, DATE_FORMAT(CASE WHEN p.generated_at > '" + DISPLAY_END_DATETIME + "' THEN '" + DISPLAY_END_DATETIME + "' ELSE p.generated_at END, '%Y-%m-%d') AS generated_at_text, " +
+                        "p.conclusion, DATE_FORMAT(CASE WHEN p.generated_at > '" + endDateTime + "' THEN '" + endDateTime + "' ELSE p.generated_at END, '%Y-%m-%d') AS generated_at_text, " +
                         "CASE WHEN p.object_type = 'building' THEN " + dictLabel("building_type", "b.type_code") + " ELSE " + dictLabel("enterprise_industry", "e.industry_code") + " END AS object_type_code, " +
                         "COALESCE(b.area, e.area) AS area, b.floors, b.user_count AS users, b.open_time, " +
                         "CASE b.ac_type_code WHEN 'split' THEN '分体空调' WHEN 'vrf' THEN '多联机' WHEN 'central' THEN '中央空调' ELSE b.ac_type_code END AS ac_type, " +
@@ -478,7 +520,7 @@ public class MapService {
                         "LEFT JOIN building b ON b.id = p.building_id " +
                         "LEFT JOIN enterprise e ON e.id = p.enterprise_id " +
                         "LEFT JOIN customer c ON c.id = COALESCE(b.customer_id, e.customer_id) " +
-                        "WHERE p.deleted = 0 AND p.object_type = ? AND (p.stat_start_date IS NULL OR p.stat_start_date <= '" + DISPLAY_END_DATE + "') AND (p.generated_at IS NULL OR p.generated_at <= '" + DISPLAY_END_DATETIME + "') ORDER BY p.generated_at DESC, p.id DESC",
+                        "WHERE p.deleted = 0 AND p.object_type = ? AND (p.stat_start_date IS NULL OR p.stat_start_date <= '" + endDate + "') AND (p.generated_at IS NULL OR p.generated_at <= '" + endDateTime + "') ORDER BY p.generated_at DESC, p.id DESC",
                 objectType));
         for (Map<String, Object> row : rows) {
             Object id = row.get("id");
@@ -494,6 +536,7 @@ public class MapService {
     }
 
     private List<Map<String, Object>> importRecords() {
+        String endDateTime = latestDataDateTime();
         return camelizeRows(jdbcTemplate.queryForList(
                 "SELECT r.id, r.batch_no, r.file_name AS name, " +
                         "CASE r.import_type_code WHEN 'energy_data' THEN '能耗数据' WHEN 'device' THEN '设备台账' WHEN 'measure_point' THEN '测点配置' WHEN 'customer' THEN '客户档案' WHEN 'building' THEN '建筑档案' WHEN 'enterprise' THEN '企业档案' ELSE r.import_type_code END AS type, " +
@@ -501,20 +544,22 @@ public class MapService {
                         "DATE_FORMAT(r.finished_at, '%Y-%m-%d %H:%i') AS time, " +
                         "CASE r.status_code WHEN 'success' THEN '导入成功' WHEN 'quality_pending' THEN '待质检' WHEN 'failed' THEN '导入失败' ELSE r.status_code END AS status " +
                         "FROM import_record r LEFT JOIN building b ON b.id = r.building_id LEFT JOIN enterprise e ON e.id = r.enterprise_id " +
-                        "WHERE r.deleted = 0 AND (r.started_at IS NULL OR r.started_at <= '" + DISPLAY_END_DATETIME + "') ORDER BY r.started_at DESC, r.id DESC"));
+                        "WHERE r.deleted = 0 AND (r.started_at IS NULL OR r.started_at <= '" + endDateTime + "') ORDER BY r.started_at DESC, r.id DESC"));
     }
 
     private List<Map<String, Object>> dataQualityChecks() {
+        String endDateTime = latestDataDateTime();
         return camelizeRows(jdbcTemplate.queryForList(
                 "SELECT q.id, q.check_no, r.batch_no, COALESCE(b.name, e.name, '全部对象') AS object_name, q.score, q.grade_code AS grade, " +
                         "CASE q.status_code WHEN 'completed' THEN '已完成' WHEN 'running' THEN '检查中' ELSE q.status_code END AS status, " +
                         "DATE_FORMAT(q.checked_at, '%Y-%m-%d %H:%i') AS checked_at_text " +
                         "FROM data_quality_check q LEFT JOIN import_record r ON r.id = q.import_record_id " +
                         "LEFT JOIN building b ON b.id = q.building_id LEFT JOIN enterprise e ON e.id = q.enterprise_id " +
-                        "WHERE q.deleted = 0 AND (q.checked_at IS NULL OR q.checked_at <= '" + DISPLAY_END_DATETIME + "') ORDER BY q.checked_at DESC, q.id DESC"));
+                        "WHERE q.deleted = 0 AND (q.checked_at IS NULL OR q.checked_at <= '" + endDateTime + "') ORDER BY q.checked_at DESC, q.id DESC"));
     }
 
     private List<Map<String, Object>> dataQualityIssues() {
+        String endDateTime = latestDataDateTime();
         return camelizeRows(jdbcTemplate.queryForList(
                 "SELECT i.id, i.issue_code AS code, r.batch_no AS batch, COALESCE(b.name, e.name, '全部对象') AS object_name, mp.code AS point_code, " +
                         "CASE i.issue_type_code WHEN 'missing_value' THEN '缺失值' WHEN 'unit_mismatch' THEN '单位不一致' WHEN 'spike' THEN '异常突增' WHEN 'duplicate' THEN '重复值' WHEN 'negative_value' THEN '负值' WHEN 'point_not_found' THEN '测点不匹配' WHEN 'granularity_mixed' THEN '粒度混用' WHEN 'continuity_gap' THEN '时间不连续' ELSE i.issue_type_code END AS type, " +
@@ -523,7 +568,7 @@ public class MapService {
                         "CASE i.status_code WHEN 'pending' THEN '待处理' WHEN 'processed' THEN '已处理' WHEN 'ignored' THEN '已忽略' ELSE i.status_code END AS status " +
                         "FROM data_quality_issue i LEFT JOIN data_quality_check q ON q.id = i.quality_check_id " +
                         "LEFT JOIN import_record r ON r.id = q.import_record_id LEFT JOIN building b ON b.id = q.building_id LEFT JOIN enterprise e ON e.id = q.enterprise_id " +
-                        "LEFT JOIN measure_point mp ON mp.id = i.measure_point_id WHERE i.deleted = 0 AND (i.data_time IS NULL OR i.data_time <= '" + DISPLAY_END_DATETIME + "') ORDER BY i.id"));
+                        "LEFT JOIN measure_point mp ON mp.id = i.measure_point_id WHERE i.deleted = 0 AND (i.data_time IS NULL OR i.data_time <= '" + endDateTime + "') ORDER BY i.id"));
     }
 
     private List<Map<String, Object>> users() {
@@ -614,6 +659,7 @@ public class MapService {
         String idColumn = "building".equals(objectType) ? "building_id" : "enterprise_id";
         String joinTable = "building".equals(objectType) ? "building" : "enterprise";
         String alias = "building".equals(objectType) ? "b" : "e";
+        String endMonth = latestDataMonth();
         return camelizeRows(jdbcTemplate.queryForList(
                 "SELECT " + alias + ".name AS name, COALESCE(SUM(s.electricity),0) AS value " +
                         "FROM energy_monthly_stat s JOIN " + joinTable + " " + alias + " ON " + alias + ".id = s." + idColumn + " " +
@@ -621,7 +667,7 @@ public class MapService {
                         "GROUP BY " + alias + ".id, " + alias + ".name ORDER BY value DESC LIMIT 10",
                 objectType,
                 DISPLAY_START_MONTH,
-                DISPLAY_END_MONTH));
+                endMonth));
     }
 
     private long countWhere(String table, String where) {
@@ -660,14 +706,45 @@ public class MapService {
     }
 
     private String latestMonthTotal(String column) {
+        String endMonth = latestDataMonth();
         BigDecimal value = jdbcTemplate.queryForObject(
                 "SELECT COALESCE(SUM(" + column + "), 0) FROM energy_monthly_stat " +
-                        "WHERE deleted = 0 AND stat_month = (SELECT MAX(stat_month) FROM energy_monthly_stat WHERE deleted = 0 AND stat_month <= '" + DISPLAY_END_MONTH + "')",
-                BigDecimal.class);
+                        "WHERE deleted = 0 AND stat_month = (SELECT MAX(stat_month) FROM energy_monthly_stat WHERE deleted = 0 AND stat_month <= ?)",
+                BigDecimal.class,
+                endMonth);
         if (value == null) {
             return "0";
         }
         return String.format("%,.0f", value.doubleValue());
+    }
+
+    private String latestDashboardUpdateTime() {
+        String value = jdbcTemplate.queryForObject(
+                "SELECT DATE_FORMAT(MAX(data_time), '%Y-%m-%d %H:%i') FROM energy_data WHERE deleted = 0",
+                String.class);
+        if (StringUtils.hasText(value)) {
+            return value;
+        }
+        return latestDataDate();
+    }
+
+    private String latestDataDate() {
+        String value = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(DATE_FORMAT(MAX(latest_date), '%Y-%m-%d'), ?) FROM (" +
+                        "SELECT DATE(MAX(data_time)) AS latest_date FROM energy_data WHERE deleted = 0 " +
+                        "UNION ALL SELECT MAX(stat_date) AS latest_date FROM energy_daily_stat WHERE deleted = 0" +
+                        ") t",
+                String.class,
+                DISPLAY_END_DATE);
+        return StringUtils.hasText(value) ? value : DISPLAY_END_DATE;
+    }
+
+    private String latestDataDateTime() {
+        return latestDataDate() + " 23:59:59";
+    }
+
+    private String latestDataMonth() {
+        return latestDataDate().substring(0, 7);
     }
 
     private String dictLabel(String dictTypeCode, String valueColumn) {

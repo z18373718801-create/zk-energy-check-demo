@@ -52,8 +52,9 @@ public class DiagnosisService {
             name = (StringUtils.hasText(objectName) ? objectName : "用能对象") + "能效体检任务";
         }
         LocalDate start = parseDate(body.get("startDate"), LocalDate.of(2026, 1, 1));
-        LocalDate end = parseDate(body.get("endDate"), DISPLAY_END_DATE);
-        if (end.isAfter(DISPLAY_END_DATE)) end = DISPLAY_END_DATE;
+        LocalDate latestDate = latestDataDate();
+        LocalDate end = parseDate(body.get("endDate"), latestDate);
+        if (end.isAfter(latestDate)) end = latestDate;
         String taskNo = "TASK" + DateTimeFormatter.ofPattern("yyyyMMddHHmmss").format(LocalDateTime.now());
         Long finalBuildingId = buildingId;
         Long finalEnterpriseId = enterpriseId;
@@ -85,8 +86,9 @@ public class DiagnosisService {
         Long buildingId = number(task.get("building_id"));
         Long enterpriseId = number(task.get("enterprise_id"));
         LocalDate start = date(task.get("start_date"), LocalDate.of(2026, 1, 1));
-        LocalDate end = date(task.get("end_date"), DISPLAY_END_DATE);
-        if (end.isAfter(DISPLAY_END_DATE)) end = DISPLAY_END_DATE;
+        LocalDate latestDate = latestDataDate();
+        LocalDate end = date(task.get("end_date"), latestDate);
+        if (end.isAfter(latestDate)) end = latestDate;
 
         jdbcTemplate.update("UPDATE check_rule_hit SET deleted = 1 WHERE check_task_id = ?", taskId);
         jdbcTemplate.update("UPDATE diagnosis_alert SET deleted = 1 WHERE check_task_id = ?", taskId);
@@ -107,8 +109,8 @@ public class DiagnosisService {
             if ("serious".equals(severity)) serious++;
             else if ("medium".equals(severity)) medium++;
             else normal++;
-            insertRuleHit(taskId, rule, hit, severity);
-            long alertId = insertAlert(taskId, task, rule, hit, severity, objectType, buildingId, enterpriseId);
+            insertRuleHit(taskId, rule, hit, severity, end);
+            long alertId = insertAlert(taskId, task, rule, hit, severity, objectType, buildingId, enterpriseId, end);
             alertIds.add(alertId);
         }
         int score = Math.max(60, 94 - serious * 14 - medium * 9 - normal * 5);
@@ -147,19 +149,19 @@ public class DiagnosisService {
         return rows.stream().filter(row -> String.valueOf(taskId).equals(String.valueOf(row.get("id")))).findFirst().orElse(Map.of());
     }
 
-    private void insertRuleHit(long taskId, Map<String, Object> rule, Hit hit, String severity) {
+    private void insertRuleHit(long taskId, Map<String, Object> rule, Hit hit, String severity, LocalDate occurredDate) {
         jdbcTemplate.update(
                 "INSERT INTO check_rule_hit (check_task_id, rule_id, hit_time, hit_value, threshold_value, basis, severity_code) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 taskId,
                 rule.get("id"),
-                Timestamp.valueOf(LocalDateTime.of(DISPLAY_END_DATE, java.time.LocalTime.of(10, 0))),
+                Timestamp.valueOf(LocalDateTime.of(occurredDate, java.time.LocalTime.of(10, 0))),
                 hit.value,
                 hit.threshold,
                 hit.basis,
                 severity);
     }
 
-    private long insertAlert(long taskId, Map<String, Object> task, Map<String, Object> rule, Hit hit, String severity, String objectType, Long buildingId, Long enterpriseId) {
+    private long insertAlert(long taskId, Map<String, Object> task, Map<String, Object> rule, Hit hit, String severity, String objectType, Long buildingId, Long enterpriseId, LocalDate occurredDate) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement(
@@ -173,7 +175,7 @@ public class DiagnosisService {
             if (buildingId == null) ps.setNull(5, java.sql.Types.BIGINT); else ps.setLong(5, buildingId);
             if (enterpriseId == null) ps.setNull(6, java.sql.Types.BIGINT); else ps.setLong(6, enterpriseId);
             ps.setString(7, alertType(rule));
-            ps.setTimestamp(8, Timestamp.valueOf(LocalDateTime.of(DISPLAY_END_DATE, java.time.LocalTime.of(10, 0))));
+            ps.setTimestamp(8, Timestamp.valueOf(LocalDateTime.of(occurredDate, java.time.LocalTime.of(10, 0))));
             ps.setString(9, severity);
             ps.setString(10, hit.basis);
             ps.setString(11, StringUtils.hasText(string(rule.get("suggestion_template"))) ? string(rule.get("suggestion_template")) : hit.suggestion);
@@ -351,6 +353,16 @@ public class DiagnosisService {
     private LocalDate date(Object value, LocalDate fallback) {
         if (value instanceof Date) return ((Date) value).toLocalDate();
         return parseDate(value, fallback);
+    }
+
+    private LocalDate latestDataDate() {
+        Date value = jdbcTemplate.queryForObject(
+                "SELECT MAX(latest_date) FROM (" +
+                        "SELECT DATE(MAX(data_time)) AS latest_date FROM energy_data WHERE deleted = 0 " +
+                        "UNION ALL SELECT MAX(stat_date) AS latest_date FROM energy_daily_stat WHERE deleted = 0" +
+                        ") t",
+                Date.class);
+        return value == null ? DISPLAY_END_DATE : value.toLocalDate();
     }
 
     private static class Metrics {

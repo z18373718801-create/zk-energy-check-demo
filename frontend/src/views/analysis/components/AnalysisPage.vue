@@ -14,7 +14,7 @@
           <el-option label="全部对象" value="" />
           <el-option v-for="item in objectOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
-        <el-date-picker v-model="dateRange" type="monthrange" range-separator="至" start-placeholder="开始月份" end-placeholder="结束月份" :disabled-date="disabledFutureDate" />
+        <el-date-picker v-model="dateRange" type="monthrange" range-separator="至" start-placeholder="开始月份" end-placeholder="结束月份" />
         <el-select v-model="granularity" placeholder="数据粒度">
           <el-option label="小时" value="小时" />
           <el-option label="日" value="日" />
@@ -92,10 +92,8 @@ import RankList from '@/components/RankList.vue'
 import { api } from '@/services/api'
 
 const props = defineProps<{ title: string; subtitle: string; mode: 'electricity' | 'water' | 'energy' }>()
-const DISPLAY_END_DATE = new Date(2026, 5, 25)
-const DISPLAY_END_DATE_TEXT = '2026-06-25'
 const object = ref('')
-const dateRange = ref<any>([new Date(2026, 0, 1), DISPLAY_END_DATE])
+const dateRange = ref<any>([new Date(2026, 0, 1), new Date()])
 const granularity = ref('月')
 const compare = ref('同比')
 const dimension = ref('总览')
@@ -128,10 +126,20 @@ watch(
   { deep: true }
 )
 
-const objectOptions = computed(() => [
-  ...buildings.value.map((item) => ({ label: item.name, value: `building:${item.id}` })),
-  ...enterprises.value.map((item) => ({ label: item.name, value: `enterprise:${item.id}` }))
-])
+const objectOptions = computed(() => {
+  const rows = [
+    ...buildings.value.map((item) => ({ ...item, type: 'building', typeLabel: '建筑' })),
+    ...enterprises.value.map((item) => ({ ...item, type: 'enterprise', typeLabel: '企业' }))
+  ]
+  const nameCounts = rows.reduce<Record<string, number>>((acc, item) => {
+    acc[item.name] = (acc[item.name] || 0) + 1
+    return acc
+  }, {})
+  return rows.map((item) => ({
+    label: nameCounts[item.name] > 1 ? `${item.name}｜${item.typeLabel}#${item.id}｜${item.customerName || '未关联客户'}` : item.name,
+    value: `${item.type}:${item.id}`
+  }))
+})
 
 const energyType = computed(() => (props.mode === 'water' ? 'water' : props.mode === 'energy' ? 'energy' : 'electricity'))
 const granularityCode = computed(() => (granularity.value === '小时' ? 'hour' : granularity.value === '日' ? 'day' : 'month'))
@@ -152,7 +160,7 @@ const filterParams = computed(() => {
     params.endDate = formatEndDate(dateRange.value[1])
   } else {
     params.startDate = '2026-01-01'
-    params.endDate = DISPLAY_END_DATE_TEXT
+    params.endDate = formatEndDate(new Date())
   }
   return params
 })
@@ -165,10 +173,8 @@ const formatDate = (value: Date) => {
 
 const formatEndDate = (value: Date) => {
   const endOfMonth = new Date(value.getFullYear(), value.getMonth() + 1, 0)
-  return formatDate(endOfMonth > DISPLAY_END_DATE ? DISPLAY_END_DATE : endOfMonth)
+  return formatDate(endOfMonth)
 }
-
-const disabledFutureDate = (value: Date) => value.getTime() > DISPLAY_END_DATE.getTime()
 
 const loadAnalysis = async () => {
   const seq = ++requestSeq
@@ -202,7 +208,7 @@ const loadAnalysis = async () => {
 
 const resetFilters = () => {
   object.value = ''
-  dateRange.value = [new Date(2026, 0, 1), DISPLAY_END_DATE]
+  dateRange.value = [new Date(2026, 0, 1), new Date()]
   granularity.value = '月'
   compare.value = '同比'
   loadAnalysis()
@@ -244,7 +250,12 @@ const trendText = (value: any, label = '环比') => {
   return `${label} ${numeric >= 0 ? '↑' : '↓'} ${Math.abs(numeric)}%`
 }
 
-const trendTitle = computed(() => (props.mode === 'water' ? '2026年1-6月用水趋势' : props.mode === 'energy' ? '截至2026-06-25综合能耗与碳排趋势' : '2026年1-6月用电趋势'))
+const selectedRangeText = computed(() => {
+  if (!Array.isArray(dateRange.value) || dateRange.value.length !== 2) return '所选周期'
+  const [start, end] = dateRange.value
+  return `${start.getFullYear()}年${start.getMonth() + 1}月-${end.getFullYear()}年${end.getMonth() + 1}月`
+})
+const trendTitle = computed(() => (props.mode === 'water' ? `${selectedRangeText.value}用水趋势` : props.mode === 'energy' ? `${selectedRangeText.value}综合能耗与碳排趋势` : `${selectedRangeText.value}用电趋势`))
 const compareTitle = computed(() => (props.mode === 'energy' ? '能源结构占比' : '工作日/周末/夜间对比'))
 const rankTitle = computed(() => (props.mode === 'water' ? '用水对象 TOP10' : props.mode === 'energy' ? '综合能耗对象 TOP10' : '用电对象 TOP10'))
 const showRank = computed(() => !object.value)

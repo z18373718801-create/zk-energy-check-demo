@@ -363,6 +363,7 @@ export const api = {
   consultAi: (payload: { question: string; domain?: string; sessionId?: string | number }) =>
     request('/ai/consult', { method: 'POST', body: JSON.stringify(payload), skipGlobalLoading: true }),
   getCustomers: () => request('/customers'),
+  getCustomerDetail: (id: number) => request(`/customers/${id}/detail`),
   getResourceSummary: (resource: string) => request(`/${resource}/summary`),
   getBuildings: () => request('/buildings'),
   getEnterprises: () => request('/enterprises'),

@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">首页 <el-icon><InfoFilled /></el-icon></h1>
-        <div class="page-subtitle">更新时间：2026-06-25</div>
+        <div class="page-subtitle">更新时间：{{ dashboard.updateTime || '--' }}</div>
       </div>
       <el-button type="primary" :icon="Refresh" :loading="loading" @click="loadDashboard">刷新数据</el-button>
     </div>

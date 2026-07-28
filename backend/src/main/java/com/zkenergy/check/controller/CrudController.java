@@ -46,6 +46,11 @@ public class CrudController {
         return mapService.moduleSummary("customers");
     }
 
+    @GetMapping("/customers/{id}/detail")
+    public Map<String, Object> customerDetail(@PathVariable long id) {
+        return mapService.customerDetail(id);
+    }
+
     @PostMapping("/customers")
     public Map<String, Object> createCustomer(@RequestBody Map<String, Object> body) {
         return mapService.create("customer", body, fields("name", "type", "region", "contact", "phone", "stage", "mode"));

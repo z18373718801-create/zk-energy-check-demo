@@ -142,31 +142,45 @@ public class WorkflowController {
         if (rows.isEmpty()) return 0;
         String name = String.valueOf(rows.get(0).get("name"));
         String taskNo = "BATCH-" + objectType + "-" + id + "-" + System.currentTimeMillis();
+        String endDate = latestDataDate();
         if ("enterprise".equals(objectType)) {
-            jdbcTemplate.update("INSERT INTO check_task (task_no, name, object_type, enterprise_id, start_date, end_date, status_code, score, grade_code, started_at, creator_id) VALUES (?, ?, 'enterprise', ?, '2026-01-01', '2026-06-25', 'not_started', 0, 'C', CURRENT_TIMESTAMP, 3)",
-                    taskNo, name + "能效诊断任务", id);
+            jdbcTemplate.update("INSERT INTO check_task (task_no, name, object_type, enterprise_id, start_date, end_date, status_code, score, grade_code, started_at, creator_id) VALUES (?, ?, 'enterprise', ?, '2026-01-01', ?, 'not_started', 0, 'C', CURRENT_TIMESTAMP, 3)",
+                    taskNo, name + "能效诊断任务", id, endDate);
         } else {
-            jdbcTemplate.update("INSERT INTO check_task (task_no, name, object_type, building_id, start_date, end_date, status_code, score, grade_code, started_at, creator_id) VALUES (?, ?, 'building', ?, '2026-01-01', '2026-06-25', 'not_started', 0, 'C', CURRENT_TIMESTAMP, 3)",
-                    taskNo, name + "能效诊断任务", id);
+            jdbcTemplate.update("INSERT INTO check_task (task_no, name, object_type, building_id, start_date, end_date, status_code, score, grade_code, started_at, creator_id) VALUES (?, ?, 'building', ?, '2026-01-01', ?, 'not_started', 0, 'C', CURRENT_TIMESTAMP, 3)",
+                    taskNo, name + "能效诊断任务", id, endDate);
         }
         return 1;
     }
 
     private int createProfile(String objectType, long id) {
         String idColumn = "enterprise".equals(objectType) ? "enterprise_id" : "building_id";
+        String endDate = latestDataDate();
+        String endMonth = endDate.substring(0, 7);
         Map<String, Object> total = jdbcTemplate.queryForMap(
-                "SELECT COALESCE(SUM(electricity),0) electricity, COALESCE(SUM(water),0) water, COALESCE(SUM(gas),0) gas, COALESCE(SUM(carbon),0) carbon FROM energy_monthly_stat WHERE deleted = 0 AND object_type = ? AND " + idColumn + " = ? AND stat_month BETWEEN '2026-01' AND '2026-06'",
+                "SELECT COALESCE(SUM(electricity),0) electricity, COALESCE(SUM(water),0) water, COALESCE(SUM(gas),0) gas, COALESCE(SUM(carbon),0) carbon FROM energy_monthly_stat WHERE deleted = 0 AND object_type = ? AND " + idColumn + " = ? AND stat_month BETWEEN '2026-01' AND ?",
                 objectType,
-                id);
+                id,
+                endMonth);
         String profileNo = "PROFILE-" + objectType + "-" + id + "-" + System.currentTimeMillis();
         if ("enterprise".equals(objectType)) {
-            jdbcTemplate.update("INSERT INTO energy_profile (profile_no, object_type, enterprise_id, stat_start_date, stat_end_date, score, grade_code, quality_grade_code, annual_electricity, annual_water, annual_gas, annual_carbon, night_ratio, weekend_ratio, conclusion, generated_at) VALUES (?, 'enterprise', ?, '2026-01-01', '2026-06-25', 82, 'B', 'A', ?, ?, ?, ?, 18.5, 26.3, '画像已根据当前数据库能耗数据生成。', CURRENT_TIMESTAMP)",
-                    profileNo, id, total.get("electricity"), total.get("water"), total.get("gas"), total.get("carbon"));
+            jdbcTemplate.update("INSERT INTO energy_profile (profile_no, object_type, enterprise_id, stat_start_date, stat_end_date, score, grade_code, quality_grade_code, annual_electricity, annual_water, annual_gas, annual_carbon, night_ratio, weekend_ratio, conclusion, generated_at) VALUES (?, 'enterprise', ?, '2026-01-01', ?, 82, 'B', 'A', ?, ?, ?, ?, 18.5, 26.3, '画像已根据当前数据库能耗数据生成。', CURRENT_TIMESTAMP)",
+                    profileNo, id, endDate, total.get("electricity"), total.get("water"), total.get("gas"), total.get("carbon"));
         } else {
-            jdbcTemplate.update("INSERT INTO energy_profile (profile_no, object_type, building_id, stat_start_date, stat_end_date, score, grade_code, quality_grade_code, annual_electricity, annual_water, annual_gas, annual_carbon, night_ratio, weekend_ratio, conclusion, generated_at) VALUES (?, 'building', ?, '2026-01-01', '2026-06-25', 82, 'B', 'A', ?, ?, ?, ?, 18.5, 26.3, '画像已根据当前数据库能耗数据生成。', CURRENT_TIMESTAMP)",
-                    profileNo, id, total.get("electricity"), total.get("water"), total.get("gas"), total.get("carbon"));
+            jdbcTemplate.update("INSERT INTO energy_profile (profile_no, object_type, building_id, stat_start_date, stat_end_date, score, grade_code, quality_grade_code, annual_electricity, annual_water, annual_gas, annual_carbon, night_ratio, weekend_ratio, conclusion, generated_at) VALUES (?, 'building', ?, '2026-01-01', ?, 82, 'B', 'A', ?, ?, ?, ?, 18.5, 26.3, '画像已根据当前数据库能耗数据生成。', CURRENT_TIMESTAMP)",
+                    profileNo, id, endDate, total.get("electricity"), total.get("water"), total.get("gas"), total.get("carbon"));
         }
         return 1;
+    }
+
+    private String latestDataDate() {
+        String value = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(DATE_FORMAT(MAX(latest_date), '%Y-%m-%d'), '2026-06-25') FROM (" +
+                        "SELECT DATE(MAX(data_time)) AS latest_date FROM energy_data WHERE deleted = 0 " +
+                        "UNION ALL SELECT MAX(stat_date) AS latest_date FROM energy_daily_stat WHERE deleted = 0" +
+                        ") t",
+                String.class);
+        return StringUtils.hasText(value) ? value : "2026-06-25";
     }
 
     private String actionMessage(String resource, String action, int count) {

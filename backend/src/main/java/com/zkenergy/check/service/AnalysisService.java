@@ -19,7 +19,6 @@ public class AnalysisService {
     private static final LocalDate DISPLAY_START_DATE = LocalDate.of(2026, 1, 1);
     private static final String DISPLAY_START_MONTH = "2026-01";
     private static final LocalDate DISPLAY_END_DATE = LocalDate.of(2026, 6, 25);
-    private static final String DISPLAY_END_MONTH = "2026-06";
     private final JdbcTemplate jdbcTemplate;
 
     public AnalysisService(JdbcTemplate jdbcTemplate) {
@@ -181,7 +180,7 @@ public class AnalysisService {
         where.append(" AND stat_month >= ?");
         args.add(StringUtils.hasText(start) ? (start.length() >= 7 ? start.substring(0, 7) : start) : DISPLAY_START_MONTH);
         where.append(" AND stat_month <= ?");
-        args.add(end.length() >= 7 ? end.substring(0, 7) : DISPLAY_END_MONTH);
+        args.add(end.length() >= 7 ? end.substring(0, 7) : latestDataMonth());
         return where.toString();
     }
 
@@ -258,17 +257,32 @@ public class AnalysisService {
         if (!StringUtils.hasText(filters.get("enterpriseId"))) {
             return BigDecimal.ZERO;
         }
-        BigDecimal value = queryDecimal("SELECT COALESCE(SUM(output_value), 0) FROM enterprise_production_data WHERE enterprise_id = ? AND deleted = 0 AND stat_month <= ?", Long.parseLong(filters.get("enterpriseId")), DISPLAY_END_MONTH);
+        String endMonth = clippedEndDate(filters).substring(0, 7);
+        BigDecimal value = queryDecimal("SELECT COALESCE(SUM(output_value), 0) FROM enterprise_production_data WHERE enterprise_id = ? AND deleted = 0 AND stat_month <= ?", Long.parseLong(filters.get("enterpriseId")), endMonth);
         return value.signum() > 0 ? value : queryDecimal("SELECT COALESCE(output_value, 0) FROM enterprise WHERE id = ?", Long.parseLong(filters.get("enterpriseId")));
     }
 
     private String clippedEndDate(Map<String, String> filters) {
         String end = filters.get("endDate");
         if (!StringUtils.hasText(end)) {
-            return DISPLAY_END_DATE.toString();
+            return latestDataDate().toString();
         }
         LocalDate value = LocalDate.parse(end.length() >= 10 ? end.substring(0, 10) : end + "-01");
-        return value.isAfter(DISPLAY_END_DATE) ? DISPLAY_END_DATE.toString() : value.toString();
+        return value.toString();
+    }
+
+    private LocalDate latestDataDate() {
+        java.sql.Date value = jdbcTemplate.queryForObject(
+                "SELECT MAX(latest_date) FROM (" +
+                        "SELECT DATE(MAX(data_time)) AS latest_date FROM energy_data WHERE deleted = 0 " +
+                        "UNION ALL SELECT MAX(stat_date) AS latest_date FROM energy_daily_stat WHERE deleted = 0" +
+                        ") t",
+                java.sql.Date.class);
+        return value == null ? DISPLAY_END_DATE : value.toLocalDate();
+    }
+
+    private String latestDataMonth() {
+        return latestDataDate().format(DateTimeFormatter.ofPattern("yyyy-MM"));
     }
 
     private BigDecimal queryDecimal(String sql, Object... args) {

@@ -16,7 +16,7 @@
         <el-select v-model="selectedObject" placeholder="对象名称" @change="selectObject">
           <el-option v-for="item in objectOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
-        <el-date-picker v-model="range" type="monthrange" start-placeholder="开始月份" end-placeholder="结束月份" :disabled-date="disabledFutureDate" />
+        <el-date-picker v-model="range" type="monthrange" start-placeholder="开始月份" end-placeholder="结束月份" />
         <el-button type="primary" :loading="loading" @click="loadTrend">查看画像</el-button>
       </div>
     </div>
@@ -92,8 +92,6 @@ import SuggestionCards from '@/components/SuggestionCards.vue'
 import { api } from '@/services/api'
 
 const props = defineProps<{ kind: 'building' | 'enterprise' | 'all'; title: string; subtitle: string }>()
-const DISPLAY_END_DATE = new Date(2026, 5, 25)
-const DISPLAY_END_DATE_TEXT = '2026-06-25'
 const profiles = ref<any[]>([])
 const object = ref<any>({})
 const energy = ref<any[]>([])
@@ -101,7 +99,7 @@ const alerts = ref<any[]>([])
 const selectedCustomer = ref('')
 const selectedObjectType = ref<'all' | 'building' | 'enterprise'>(props.kind === 'all' ? 'all' : props.kind)
 const selectedObject = ref('')
-const range = ref<any>([new Date(2026, 0, 1), DISPLAY_END_DATE])
+const range = ref<any>([new Date(2026, 0, 1), new Date()])
 const loading = ref(false)
 
 onMounted(async () => {
@@ -195,7 +193,7 @@ const loadTrend = async () => {
       objectType: currentKind.value,
       granularity: 'month',
       startDate: formatDate(range.value?.[0] || new Date(2026, 0, 1)),
-      endDate: DISPLAY_END_DATE_TEXT
+      endDate: formatEndDate(range.value?.[1] || new Date())
     }
     if (currentKind.value === 'building') params.buildingId = id
     else params.enterpriseId = id
@@ -206,8 +204,11 @@ const loadTrend = async () => {
 }
 
 const gradeColor = computed(() => (object.value.grade === 'D' ? '#ef4444' : object.value.grade === 'C' ? '#f59e0b' : '#20b486'))
-const disabledFutureDate = (value: Date) => value.getTime() > DISPLAY_END_DATE.getTime()
 const formatDate = (value: Date) => `${value.getFullYear()}-${`${value.getMonth() + 1}`.padStart(2, '0')}-01`
+const formatEndDate = (value: Date) => {
+  const endOfMonth = new Date(value.getFullYear(), value.getMonth() + 1, 0)
+  return `${endOfMonth.getFullYear()}-${`${endOfMonth.getMonth() + 1}`.padStart(2, '0')}-${`${endOfMonth.getDate()}`.padStart(2, '0')}`
+}
 
 const baseInfo = computed(() =>
   currentKind.value === 'building'

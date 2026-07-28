@@ -55,6 +55,12 @@ public class AiConsultService {
             "不得使用外部知识补充报告中不存在的数据，不得编造月份、数值、设备、异常或结论。\n" +
             "如果检索内容没有问题所需的信息，必须明确回答：“现有已生成报告中没有提供相关信息。”\n" +
             "回答要使用中文 Markdown，先给结论，再列关键依据；涉及数值时保留单位，并说明依据来自哪份报告或章节。";
+    private static final String COMBINED_SYSTEM_PROMPT = "你是振坤AI能效顾问，需要同时参考数据库查询结果和已生成报告检索内容回答问题。\n" +
+            "数据库查询结果代表系统当前业务档案、能耗统计、告警和项目建议等结构化数据；已生成报告代表历史体检报告中的诊断结论、异常分析、整改建议和报告原文依据。\n" +
+            "请自行判断哪类依据更适合当前问题：问当前数量、列表、明细、排名、某月能耗时优先使用数据库结果；问报告结论、诊断原因、整改建议、体检评价时优先使用报告内容，并可结合数据库结果校验。\n" +
+            "如果两类依据都有价值，要综合回答；如果两类依据不一致，要说明“数据库当前结果”和“报告内容”存在差异，不要强行合并。\n" +
+            "不得使用外部知识，不得编造月份、数值、对象、设备、异常、报告或结论。\n" +
+            "回答使用中文 Markdown，先给结论，再列关键依据；引用报告内容时写出报告名称或报告编号；引用数据库结果时说明来自当前数据库查询。";
 
     private final JdbcTemplate jdbcTemplate;
     private final ReportService reportService;
@@ -99,7 +105,7 @@ public class AiConsultService {
         String domain = body == null ? "" : value(body.get("domain"));
         long sessionId = resolveSession(username, body == null ? null : body.get("sessionId"));
         String history = conversationHistoryPrompt(sessionId);
-        Map<String, Object> result = consultWithReportThenSql(question, domain, history, started);
+        Map<String, Object> result = consultWithReportAndSql(question, domain, history, started);
         long userMessageId = insertMessage(sessionId, "user", question, null);
         long assistantMessageId = insertMessage(sessionId, "assistant", String.valueOf(result.get("answer")), result);
         String title = title(question);
@@ -112,21 +118,31 @@ public class AiConsultService {
         return result;
     }
 
-    private Map<String, Object> consultWithReportThenSql(String question, String domain, String history, long started) {
-        if (shouldTryReportFirst(question, history)) {
-            List<ReportCandidate> candidates = searchReports(reportSearchQuery(question, history));
-            if (!candidates.isEmpty()) {
-                String context = buildContext(candidates);
-                if (StringUtils.hasText(context)) {
-                    String userPrompt = "【当前会话历史】\n" + history + "\n\n【用户问题】\n" + question + "\n\n【已生成报告检索内容】\n" + context;
-                    String answer = aiClient.chat(REPORT_SYSTEM_PROMPT, userPrompt);
-                    if (hasUsefulReportAnswer(answer)) {
-                        return reportResponse(question, answer, sources(candidates), System.currentTimeMillis() - started);
-                    }
-                }
-            }
+    private Map<String, Object> consultWithReportAndSql(String question, String domain, String history, long started) {
+        List<ReportCandidate> candidates = searchReports(reportSearchQuery(question, history));
+        String reportContext = candidates.isEmpty() ? "" : buildContext(candidates);
+        SqlQueryResult sqlResult = queryDatabase(question, domain, history);
+        String answer = aiClient.chat(COMBINED_SYSTEM_PROMPT, combinedUserPrompt(history, question, reportContext, sqlResult));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("question", question);
+        result.put("answer", StringUtils.hasText(answer) ? answer : "已完成数据库和报告检索，请查看下方结果。");
+        result.put("basis", "report_and_database");
+        result.put("sources", sources(candidates));
+        result.put("sql", sqlResult.sql);
+        result.put("columns", sqlResult.columns);
+        result.put("rows", sqlResult.rows);
+        result.put("rowCount", sqlResult.rows.size());
+        result.put("limited", sqlResult.limited);
+        result.put("elapsedMs", System.currentTimeMillis() - started);
+        result.put("objectContext", sqlResult.objectContext);
+        if (StringUtils.hasText(sqlResult.error)) {
+            result.put("databaseQueryStatus", "failed");
+            result.put("databaseQueryMessage", sqlResult.error);
+        } else {
+            result.put("databaseQueryStatus", "success");
         }
-        return sqlFallback(question, domain, history, started);
+        return result;
     }
 
     private String reportSearchQuery(String question, String history) {
@@ -417,30 +433,72 @@ public class AiConsultService {
     }
 
     private Map<String, Object> sqlFallback(String question, String domain, String history, long started) {
-        Map<String, Object> objectContext = classifyObjectContext(history, question);
-        String schema = schemaPrompt(domain);
-        String rawSql = aiClient.chat(sqlSystemPrompt(schema, objectContextPrompt(objectContext)), sqlUserPrompt(history, question));
-        String sql = normalizeSql(extractSql(rawSql));
-        validateSql(sql);
-        String limitedSql = forceLimit(sql);
-        List<Map<String, Object>> rows = removeNullOnlyRows(jdbcTemplate.queryForList(limitedSql).stream()
-                .map(this::normalizeRow)
-                .collect(Collectors.toList()));
-        List<String> columns = rows.isEmpty() ? List.of() : new ArrayList<>(rows.get(0).keySet());
-        String answer = aiClient.chat(answerSystemPrompt(history, question, limitedSql, rows), "请基于查询结果生成简洁中文 Markdown 回答。");
+        SqlQueryResult queryResult = queryDatabase(question, domain, history);
+        if (StringUtils.hasText(queryResult.error)) {
+            throw new IllegalArgumentException(queryResult.error);
+        }
+        String answer = aiClient.chat(answerSystemPrompt(history, question, queryResult.sql, queryResult.rows), "请基于查询结果生成简洁中文 Markdown 回答。");
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("question", question);
         result.put("answer", StringUtils.hasText(answer) ? answer : "已完成查询，请查看下方结果。");
         result.put("basis", "database_sql");
         result.put("sources", List.of());
-        result.put("sql", limitedSql);
-        result.put("columns", columns);
-        result.put("rows", rows);
-        result.put("rowCount", rows.size());
-        result.put("limited", true);
+        result.put("sql", queryResult.sql);
+        result.put("columns", queryResult.columns);
+        result.put("rows", queryResult.rows);
+        result.put("rowCount", queryResult.rows.size());
+        result.put("limited", queryResult.limited);
         result.put("elapsedMs", System.currentTimeMillis() - started);
-        result.put("objectContext", objectContext);
+        result.put("objectContext", queryResult.objectContext);
         return result;
+    }
+
+    private SqlQueryResult queryDatabase(String question, String domain, String history) {
+        Map<String, Object> objectContext = classifyObjectContext(history, question);
+        try {
+            String schema = schemaPrompt(domain);
+            String rawSql = aiClient.chat(sqlSystemPrompt(schema, objectContextPrompt(objectContext)), sqlUserPrompt(history, question));
+            String sql = normalizeSql(extractSql(rawSql));
+            validateSql(sql);
+            String limitedSql = forceLimit(sql);
+            List<Map<String, Object>> rows = removeNullOnlyRows(jdbcTemplate.queryForList(limitedSql).stream()
+                    .map(this::normalizeRow)
+                    .collect(Collectors.toList()));
+            List<String> columns = rows.isEmpty() ? List.of() : new ArrayList<>(rows.get(0).keySet());
+            return new SqlQueryResult(limitedSql, columns, rows, true, "", objectContext);
+        } catch (IllegalArgumentException ex) {
+            return new SqlQueryResult("", List.of(), List.of(), false, ex.getMessage(), objectContext);
+        }
+    }
+
+    private String combinedUserPrompt(String history, String question, String reportContext, SqlQueryResult sqlResult) {
+        String rowsJson = writeJson(sqlResult.rows);
+        String sourcesJson = writeJson(sqlResult.columns);
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("【当前会话历史】\n").append(history).append("\n\n");
+        prompt.append("【用户问题】\n").append(question).append("\n\n");
+        prompt.append("【数据库查询】\n");
+        if (StringUtils.hasText(sqlResult.error)) {
+            prompt.append("数据库查询未成功：").append(sqlResult.error).append('\n');
+        } else {
+            prompt.append("SQL：").append(sqlResult.sql).append('\n');
+            prompt.append("列：").append(sourcesJson == null ? "[]" : sourcesJson).append('\n');
+            prompt.append("结果行数：").append(sqlResult.rows.size()).append(sqlResult.limited ? "（最多展示50行）" : "").append('\n');
+            prompt.append("结果 JSON：").append(rowsJson == null ? "[]" : rowsJson).append('\n');
+        }
+        prompt.append("\n【已生成报告检索内容】\n");
+        if (StringUtils.hasText(reportContext)) {
+            prompt.append(reportContext);
+        } else {
+            prompt.append("未检索到与问题明显相关的已生成报告。");
+        }
+        prompt.append("\n\n【回答要求】\n");
+        prompt.append("1. 同时评估数据库结果和报告内容是否能回答用户问题。\n");
+        prompt.append("2. 如果数据库结果为空但报告有依据，可基于报告回答并说明数据库未查到结构化结果。\n");
+        prompt.append("3. 如果报告无依据但数据库有结果，可基于数据库回答。\n");
+        prompt.append("4. 如果两者都没有有效依据，直接说明当前系统暂无可支持该问题的数据，并给出可尝试的具体问法。\n");
+        prompt.append("5. 不要在回答中暴露 SQL。");
+        return prompt.toString();
     }
 
     private Map<String, Object> classifyObjectContext(String history, String question) {
@@ -705,6 +763,29 @@ public class AiConsultService {
             return Long.parseLong(String.valueOf(value));
         } catch (NumberFormatException ex) {
             return 0L;
+        }
+    }
+
+    private static class SqlQueryResult {
+        private final String sql;
+        private final List<String> columns;
+        private final List<Map<String, Object>> rows;
+        private final boolean limited;
+        private final String error;
+        private final Map<String, Object> objectContext;
+
+        private SqlQueryResult(String sql,
+                               List<String> columns,
+                               List<Map<String, Object>> rows,
+                               boolean limited,
+                               String error,
+                               Map<String, Object> objectContext) {
+            this.sql = sql;
+            this.columns = columns;
+            this.rows = rows;
+            this.limited = limited;
+            this.error = error;
+            this.objectContext = objectContext;
         }
     }
 

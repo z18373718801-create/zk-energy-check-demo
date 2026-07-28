@@ -223,7 +223,7 @@ const resetSearch = () => {
 
 .report-workbench {
   display: grid;
-  grid-template-columns: 360px minmax(420px, 1fr);
+  grid-template-columns: 430px minmax(520px, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -336,6 +336,5 @@ const resetSearch = () => {
     min-height: 520px;
     height: 520px;
   }
-
 }
 </style>

@@ -57,6 +57,7 @@ export const menuRoutes: RouteRecordRaw[] = [
 ]
 
 const legacyRoutes: RouteRecordRaw[] = [
+  { path: '/basic/customers/:id', name: 'CustomerDetail', component: () => import('@/views/object/CustomerDetail.vue'), meta: { title: '客户详情' } },
   { path: '/objects/customers', redirect: '/basic/customers' },
   { path: '/objects/buildings', redirect: '/basic/buildings' },
   { path: '/objects/enterprises', redirect: '/basic/enterprises' },
