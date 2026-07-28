@@ -187,7 +187,7 @@ const normalizeResponse = <T>(path: string, data: T): T => {
   return data
 }
 
-type ApiRequestOptions = RequestInit
+type ApiRequestOptions = RequestInit & { skipGlobalLoading?: boolean }
 
 const emitApiLoading = (delta: 1 | -1) => {
   if (typeof window === 'undefined') return
@@ -201,6 +201,10 @@ const withApiLoading = async <T>(task: () => Promise<T>) => {
   } finally {
     emitApiLoading(-1)
   }
+}
+
+const runApiTask = async <T>(options: ApiRequestOptions, task: () => Promise<T>) => {
+  return options.skipGlobalLoading ? task() : withApiLoading(task)
 }
 
 const headerRecord = (headers?: HeadersInit) => {
@@ -236,10 +240,11 @@ const clearSessionOnUnauthorized = (status: number) => {
 }
 
 const request = async <T = any>(path: string, options: ApiRequestOptions = {}) => {
-  return withApiLoading(async () => {
+  return runApiTask(options, async () => {
+    const { skipGlobalLoading, ...fetchOptions } = options
     const isFormData = options.body instanceof FormData
     const response = await fetch(`${API_BASE_URL}${path}`, {
-      ...options,
+      ...fetchOptions,
       headers: isFormData
         ? { ...authHeaders(), ...headerRecord(options.headers) }
         : {
@@ -268,9 +273,10 @@ const request = async <T = any>(path: string, options: ApiRequestOptions = {}) =
 }
 
 const blobRequest = async (path: string, options: ApiRequestOptions = {}) => {
-  return withApiLoading(async () => {
+  return runApiTask(options, async () => {
+    const { skipGlobalLoading, ...fetchOptions } = options
     const response = await fetch(`${API_BASE_URL}${path}`, {
-      ...options,
+      ...fetchOptions,
       headers: {
         ...authHeaders(),
         ...headerRecord(options.headers)
@@ -293,9 +299,10 @@ const blobRequest = async (path: string, options: ApiRequestOptions = {}) => {
 }
 
 const textRequest = async (path: string, options: ApiRequestOptions = {}) => {
-  return withApiLoading(async () => {
+  return runApiTask(options, async () => {
+    const { skipGlobalLoading, ...fetchOptions } = options
     const response = await fetch(`${API_BASE_URL}${path}`, {
-      ...options,
+      ...fetchOptions,
       headers: {
         ...authHeaders(),
         ...headerRecord(options.headers)
@@ -350,6 +357,11 @@ export const api = {
     }),
   getMenus: () => request('/menus'),
   getDashboard: () => request('/dashboard'),
+  getAiSessions: () => request('/ai/sessions'),
+  createAiSession: () => request('/ai/sessions', { method: 'POST' }),
+  deleteAiSession: (id: string | number) => request(`/ai/sessions/${id}`, { method: 'DELETE' }),
+  consultAi: (payload: { question: string; domain?: string; sessionId?: string | number }) =>
+    request('/ai/consult', { method: 'POST', body: JSON.stringify(payload), skipGlobalLoading: true }),
   getCustomers: () => request('/customers'),
   getResourceSummary: (resource: string) => request(`/${resource}/summary`),
   getBuildings: () => request('/buildings'),
@@ -373,6 +385,7 @@ export const api = {
   generateTaskReport: (id: number) => request(`/check-tasks/${id}/reports`, { method: 'POST' }),
   batchGenerateTaskReports: (ids: number[]) => request('/check-tasks/reports/batch', { method: 'POST', body: JSON.stringify({ ids }) }),
   getAlerts: () => request('/alerts'),
+  runRealtimeAlertDetection: () => request('/alerts/realtime-detect', { method: 'POST' }),
   getReports: () => request('/reports'),
   getReport: (id: number) => request(`/reports/${id}`),
   updateReportConclusion: (id: number, conclusion: string) =>

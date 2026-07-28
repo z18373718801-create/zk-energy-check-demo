@@ -3,6 +3,7 @@ package com.zkenergy.check.controller;
 import com.zkenergy.check.service.MapService;
 import com.zkenergy.check.service.DiagnosisService;
 import com.zkenergy.check.service.ReportService;
+import com.zkenergy.check.service.RealtimeAlertService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -26,11 +27,13 @@ public class CrudController {
     private final MapService mapService;
     private final DiagnosisService diagnosisService;
     private final ReportService reportService;
+    private final RealtimeAlertService realtimeAlertService;
 
-    public CrudController(MapService mapService, DiagnosisService diagnosisService, ReportService reportService) {
+    public CrudController(MapService mapService, DiagnosisService diagnosisService, ReportService reportService, RealtimeAlertService realtimeAlertService) {
         this.mapService = mapService;
         this.diagnosisService = diagnosisService;
         this.reportService = reportService;
+        this.realtimeAlertService = realtimeAlertService;
     }
 
     @GetMapping("/customers")
@@ -225,7 +228,7 @@ public class CrudController {
         } catch (Exception ex) {
             log.warn("Auto report generation failed for checkTaskId={}: {}", id, ex.getMessage(), ex);
             result.put("autoReportStatus", "failed");
-            result.put("autoReportMessage", "诊断已完成，但自动生成报告失败，请使用生成报告按钮重试。");
+            result.put("autoReportMessage", "诊断已完成，但自动生成报告失败，请稍后重新运行诊断。");
         }
         return result;
     }
@@ -254,6 +257,11 @@ public class CrudController {
     @GetMapping("/alerts")
     public List<Map<String, Object>> alerts() {
         return mapService.list("diagnosis_alert", "id");
+    }
+
+    @PostMapping("/alerts/realtime-detect")
+    public Map<String, Object> realtimeDetectAlerts() {
+        return realtimeAlertService.detectLatestData();
     }
 
     @PostMapping("/alerts")

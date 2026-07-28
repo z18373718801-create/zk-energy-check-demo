@@ -3,6 +3,7 @@ import { useUserStore } from '@/stores/user'
 
 export const menuRoutes: RouteRecordRaw[] = [
   { path: '/dashboard', name: 'Dashboard', component: () => import('@/views/Dashboard.vue'), meta: { title: '首页', icon: 'DataBoard' } },
+  { path: '/ai-consult', name: 'AiConsult', component: () => import('@/views/ai/AiConsult.vue'), meta: { title: 'AI咨询', icon: 'ChatDotRound' } },
   {
     path: '/basic',
     name: 'BasicArchives',

@@ -399,14 +399,14 @@ public class MapService {
                         "LEFT JOIN enterprise e ON e.id = t.enterprise_id " +
                         "LEFT JOIN data_quality_check q ON q.id = t.quality_check_id " +
                         "LEFT JOIN check_result r ON r.check_task_id = t.id AND r.deleted = 0 " +
-                        "WHERE t.deleted = 0 AND (t.start_date IS NULL OR t.start_date <= '" + DISPLAY_END_DATE + "') ORDER BY t.id"));
+                        "WHERE t.deleted = 0 AND (t.start_date IS NULL OR t.start_date <= '" + DISPLAY_END_DATE + "') ORDER BY t.id DESC"));
     }
 
     private List<Map<String, Object>> alerts() {
         return camelizeRows(jdbcTemplate.queryForList(
                 "SELECT a.id, a.check_task_id, a.alert_no AS code, t.name AS task_name, " +
                         "CASE a.alert_type_code WHEN 'electricity' THEN '用电' WHEN 'water' THEN '用水' WHEN 'building' THEN '建筑' WHEN 'enterprise' THEN '企业' ELSE a.alert_type_code END AS type, " +
-                        "r.code AS rule_code, COALESCE(b.name, e.name) AS object_name, DATE_FORMAT(CASE WHEN a.occurred_at > '" + DISPLAY_END_DATETIME + "' THEN '" + DISPLAY_END_DATETIME + "' ELSE a.occurred_at END, '%Y-%m-%d') AS time, " +
+                        "r.code AS rule_code, COALESCE(b.name, e.name) AS object_name, DATE_FORMAT(a.occurred_at, '%Y-%m-%d') AS time, " +
                         "CASE a.severity_code WHEN 'serious' THEN '严重' WHEN 'medium' THEN '中等' WHEN 'normal' THEN '一般' ELSE a.severity_code END AS level, " +
                         "a.basis, a.suggestion, CASE a.status_code WHEN 'pending' THEN '未处理' WHEN 'confirmed' THEN '已确认' WHEN 'ignored' THEN '已忽略' ELSE a.status_code END AS status " +
                         "FROM diagnosis_alert a " +
@@ -414,7 +414,7 @@ public class MapService {
                         "LEFT JOIN diagnosis_rule r ON r.id = a.rule_id " +
                         "LEFT JOIN building b ON b.id = a.building_id " +
                         "LEFT JOIN enterprise e ON e.id = a.enterprise_id " +
-                        "WHERE a.deleted = 0 AND (a.occurred_at IS NULL OR a.occurred_at <= '" + DISPLAY_END_DATETIME + "') ORDER BY a.id"));
+                        "WHERE a.deleted = 0 ORDER BY a.id DESC"));
     }
 
     private List<Map<String, Object>> reports() {

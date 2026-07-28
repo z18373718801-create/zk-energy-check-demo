@@ -105,7 +105,7 @@ public class PermissionService {
         if ("项目经理".equals(roleName)) {
             return matchesAny(requestPath,
                     "/api/dashboard", "/api/customers", "/api/buildings", "/api/enterprises",
-                    "/api/analysis", "/api/alerts", "/api/reports", "/api/project-suggestions",
+                    "/api/analysis", "/api/alerts", "/api/reports", "/api/ai", "/api/project-suggestions",
                     "/api/export", "/api/exports");
         }
         if ("能效工程师".equals(roleName)) {

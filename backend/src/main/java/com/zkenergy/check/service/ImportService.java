@@ -40,10 +40,12 @@ import java.util.Set;
 public class ImportService {
     private final JdbcTemplate jdbcTemplate;
     private final AnalysisService analysisService;
+    private final RealtimeAlertService realtimeAlertService;
 
-    public ImportService(JdbcTemplate jdbcTemplate, AnalysisService analysisService) {
+    public ImportService(JdbcTemplate jdbcTemplate, AnalysisService analysisService, RealtimeAlertService realtimeAlertService) {
         this.jdbcTemplate = jdbcTemplate;
         this.analysisService = analysisService;
+        this.realtimeAlertService = realtimeAlertService;
     }
 
     @Transactional
@@ -91,6 +93,7 @@ public class ImportService {
                 total, success, failed, status, importId);
         if ("energy_data".equals(type) && success > 0) {
             analysisService.rebuildStats(null, null);
+            realtimeAlertService.detectLatestData();
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", importId);

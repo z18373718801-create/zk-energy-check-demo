@@ -5,7 +5,10 @@
         <h1 class="page-title">异常问题清单</h1>
         <div class="page-subtitle">展示规则触发的异常、判断依据、建议措施和处理状态</div>
       </div>
-      <el-button type="primary" @click="exportRectificationList">生成整改清单</el-button>
+      <div class="page-actions">
+        <el-button :loading="detecting" @click="runRealtimeDetection">实时检测</el-button>
+        <el-button type="primary" @click="exportRectificationList">生成整改清单</el-button>
+      </div>
     </div>
 
     <div class="panel panel-body">
@@ -86,6 +89,7 @@ import MetricCard from '@/components/MetricCard.vue'
 import { api } from '@/services/api'
 
 const rows = ref<any[]>([])
+const detecting = ref(false)
 
 const load = async () => {
   rows.value = await api.getAlerts()
@@ -120,6 +124,17 @@ const batchConfirm = async () => {
   await api.batchConfirmAlerts(ids)
   ElMessage.success(`已确认 ${ids.length} 条异常`)
   await load()
+}
+
+const runRealtimeDetection = async () => {
+  detecting.value = true
+  try {
+    const result: any = await api.runRealtimeAlertDetection()
+    ElMessage.success(result?.message || '实时异常检测已完成')
+    await load()
+  } finally {
+    detecting.value = false
+  }
 }
 
 const exportRectificationList = async () => {

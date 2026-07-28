@@ -37,16 +37,27 @@ public class AiClient {
             @Value("${ai.chat-url:}") String chatUrl,
             @Value("${ai.api-key:}") String apiKey,
             @Value("${ai.model:}") String model,
-            @Value("${ai.max-context-length:20000}") int maxContextLength) {
+            @Value("${ai.max-context-length:20000}") int maxContextLength,
+            @Value("${deepseek.api-key:}") String deepSeekApiKey,
+            @Value("${deepseek.base-url:https://api.deepseek.com}") String deepSeekBaseUrl,
+            @Value("${deepseek.model:deepseek-v4-flash}") String deepSeekModel) {
         this.enabled = enabled;
-        this.chatUrl = chatUrl;
-        this.apiKey = apiKey;
-        this.model = model;
+        this.chatUrl = StringUtils.hasText(chatUrl) ? chatUrl : normalizeChatUrl(deepSeekBaseUrl);
+        this.apiKey = StringUtils.hasText(apiKey) ? apiKey : deepSeekApiKey;
+        this.model = StringUtils.hasText(model) ? model : deepSeekModel;
         this.maxContextLength = maxContextLength;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5000);
         factory.setReadTimeout(30000);
         this.restTemplate = new RestTemplate(factory);
+    }
+
+    private String normalizeChatUrl(String baseUrl) {
+        String url = StringUtils.hasText(baseUrl) ? baseUrl.trim() : "https://api.deepseek.com";
+        if (url.endsWith("/chat/completions")) {
+            return url;
+        }
+        return (url.endsWith("/") ? url.substring(0, url.length() - 1) : url) + "/chat/completions";
     }
 
     public int maxContextLength() {

@@ -35,6 +35,7 @@
       </div>
       <div class="task-filter">
         <el-input v-model="keyword" placeholder="请输入任务名称、体检对象、对象类型、状态等关键词" clearable />
+        <el-segmented v-model="statusFilter" :options="statusOptions" />
         <div>
           <el-button type="primary" @click="handleSearch">查询</el-button>
           <el-button @click="resetFilters">重置</el-button>
@@ -48,9 +49,6 @@
         </el-table-column>
         <el-table-column prop="startDate" label="开始日期" width="120" />
         <el-table-column prop="endDate" label="结束日期" width="120" />
-        <el-table-column prop="qualityGrade" label="数据质量" width="100">
-          <template #default="{ row }"><el-tag type="success">{{ row.qualityGrade }}</el-tag></template>
-        </el-table-column>
         <el-table-column prop="score" label="评分" width="90" />
         <el-table-column prop="grade" label="等级" width="90">
           <template #default="{ row }"><el-tag :type="row.grade === 'D' ? 'danger' : row.grade === 'C' ? 'warning' : 'success'">{{ row.grade }}</el-tag></template>
@@ -58,16 +56,25 @@
         <el-table-column prop="status" label="状态" width="120">
           <template #default="{ row }"><el-tag :type="row.status === '已完成' ? 'success' : 'warning'">{{ row.status }}</el-tag></template>
         </el-table-column>
-        <el-table-column label="操作" fixed="right" width="310">
+        <el-table-column label="操作" fixed="right" width="210">
           <template #default="{ row }">
             <div class="row-actions">
               <el-button link type="primary" :loading="runningId === row.id" @click="run(row.id)">运行诊断</el-button>
               <el-button link type="primary" @click="viewResult(row)">查看结果</el-button>
-              <el-button link type="primary" :loading="reportingId === row.id" @click="generateReport(row)">生成报告</el-button>
             </div>
           </template>
         </el-table-column>
       </el-table>
+      <div class="table-pagination">
+        <el-pagination
+          v-model:current-page="currentPage"
+          v-model:page-size="pageSize"
+          background
+          layout="total, sizes, prev, pager, next, jumper"
+          :page-sizes="[10, 20, 50]"
+          :total="filteredRows.length"
+        />
+      </div>
     </div>
 
     <el-dialog v-model="dialogVisible" title="新建体检任务" width="620px">
@@ -92,7 +99,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
@@ -105,10 +112,17 @@ const summary = ref<any>({})
 const buildings = ref<any[]>([])
 const enterprises = ref<any[]>([])
 const keyword = ref('')
+const statusFilter = ref('all')
 const runningId = ref<number>()
-const reportingId = ref<number>()
 const dialogVisible = ref(false)
+const currentPage = ref(1)
+const pageSize = ref(10)
 const router = useRouter()
+const statusOptions = [
+  { label: '全部', value: 'all' },
+  { label: '未完成', value: 'unfinished' },
+  { label: '已完成', value: 'finished' }
+]
 const taskForm = ref({
   name: '',
   objectType: 'building',
@@ -132,6 +146,8 @@ onMounted(async () => {
 const taskMetrics = computed(() => summary.value.metrics || [])
 const filteredRows = computed(() =>
   rows.value.filter((row) => {
+    if (statusFilter.value === 'finished' && !isFinished(row.status)) return false
+    if (statusFilter.value === 'unfinished' && isFinished(row.status)) return false
     const keywordText = keyword.value.trim().toLowerCase()
     if (keywordText) {
       const objectTypeText = row.objectType === 'building' ? '建筑' : row.objectType === 'enterprise' ? '企业' : row.objectType
@@ -141,7 +157,11 @@ const filteredRows = computed(() =>
     return true
   })
 )
-const visibleRows = computed(() => filteredRows.value.slice(0, 10))
+const isFinished = (status: string) => ['已完成', '已生成报告'].includes(status)
+const visibleRows = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value
+  return filteredRows.value.slice(start, start + pageSize.value)
+})
 const objectOptions = computed(() => (taskForm.value.objectType === 'enterprise' ? enterprises.value : buildings.value))
 
 const gradeOption = computed(() => ({
@@ -151,20 +171,29 @@ const gradeOption = computed(() => ({
 }))
 
 const handleSearch = () => {
+  currentPage.value = 1
   ElMessage.success(`已筛选出 ${filteredRows.value.length} 个任务`)
 }
 
 const resetFilters = () => {
   keyword.value = ''
+  statusFilter.value = 'all'
+  currentPage.value = 1
 }
 
 const run = async (id: number) => {
   runningId.value = id
-  const result: any = await api.runCheckTask(id)
-  const task = result?.task || result
-  rows.value = rows.value.map((row) => (row.id === id ? { ...row, ...task, status: task?.status || '已完成' } : row))
-  runningId.value = undefined
-  ElMessage.success('规则诊断已完成，已生成异常清单、评分和项目建议')
+  try {
+    const result: any = await api.runCheckTask(id)
+    await load()
+    if (result?.autoReportStatus === 'failed') {
+      ElMessage.warning(result.autoReportMessage || '诊断已完成，但自动生成报告失败')
+    } else {
+      ElMessage.success('规则诊断已完成，并已自动生成报告')
+    }
+  } finally {
+    runningId.value = undefined
+  }
 }
 
 const createTask = async () => {
@@ -179,20 +208,21 @@ const createTask = async () => {
   dialogVisible.value = false
   ElMessage.success('体检任务已创建')
   await load()
+  currentPage.value = 1
 }
 
 const viewResult = (row: any) => {
   router.push({ path: '/report-analysis/results', query: { taskId: row.id } })
 }
 
-const generateReport = async (row: any) => {
-  reportingId.value = row.id
-  await api.generateTaskReport(row.id)
-  reportingId.value = undefined
-  ElMessage.success('报告已生成，可在体检报告中查看')
-  await load()
-}
+watch([keyword, statusFilter, pageSize], () => {
+  currentPage.value = 1
+})
 
+watch(filteredRows, () => {
+  const maxPage = Math.max(1, Math.ceil(filteredRows.value.length / pageSize.value))
+  if (currentPage.value > maxPage) currentPage.value = maxPage
+})
 </script>
 
 <style scoped>
@@ -248,6 +278,12 @@ const generateReport = async (row: any) => {
 
 .row-actions :deep(.el-button) {
   margin-left: 0;
+}
+
+.table-pagination {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 16px;
 }
 
 @media (max-width: 720px) {
