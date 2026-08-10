@@ -14,6 +14,7 @@ import com.lowagie.text.pdf.PdfContentByte;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
 import com.lowagie.text.pdf.PdfPageEventHelper;
+import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.PdfTemplate;
 import com.lowagie.text.pdf.PdfWriter;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -43,6 +44,8 @@ import java.util.stream.Collectors;
 
 @Service
 public class ReportService {
+    private static final String AI_DISCLAIMER = "内容由AI生成，请仔细甄别";
+    private static final String PDF_TEMPLATE_CREATOR = "振坤AI能效体检系统 PDF v2";
     private static final Color ZK_BLUE = new Color(30, 111, 215);
     private static final Color ZK_DARK = new Color(23, 50, 95);
     private static final Color ZK_LIGHT = new Color(238, 246, 255);
@@ -200,7 +203,10 @@ public class ReportService {
             try {
                 Path path = Path.of(paths.get(0));
                 if (Files.exists(path)) {
-                    return Files.readAllBytes(path);
+                    byte[] pdf = Files.readAllBytes(path);
+                    if (isCurrentPdf(pdf)) {
+                        return pdf;
+                    }
                 }
             } catch (Exception ignored) {
             }
@@ -536,6 +542,7 @@ public class ReportService {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             Document document = new Document(PageSize.A4, 48, 48, 44, 48);
             PdfWriter writer = PdfWriter.getInstance(document, output);
+            document.addCreator(PDF_TEMPLATE_CREATOR);
             writer.setPageEvent(new ReportPageEvent(data.title, fonts));
             document.open();
             drawCover(document, writer, data, fonts);
@@ -1264,15 +1271,31 @@ public class ReportService {
         @Override
         public void onEndPage(PdfWriter writer, Document document) {
             int page = writer.getPageNumber();
-            if (page <= 1) return;
             PdfContentByte cb = writer.getDirectContent();
             Rectangle size = document.getPageSize();
-            drawText(cb, fonts.baseFont, 8, ZK_MUTED, document.left(), size.getTop() - 28, Element.ALIGN_LEFT, title);
-            cb.setColorStroke(ZK_BORDER);
-            cb.moveTo(document.left(), size.getTop() - 42);
-            cb.lineTo(size.getRight() - document.rightMargin(), size.getTop() - 42);
-            cb.stroke();
-            drawText(cb, fonts.baseFont, 8, ZK_MUTED, size.getRight() - document.rightMargin(), 24, Element.ALIGN_RIGHT, "第 " + page + " 页");
+            if (page > 1) {
+                drawText(cb, fonts.baseFont, 8, ZK_MUTED, document.left(), size.getTop() - 28, Element.ALIGN_LEFT, title);
+                cb.setColorStroke(ZK_BORDER);
+                cb.moveTo(document.left(), size.getTop() - 42);
+                cb.lineTo(size.getRight() - document.rightMargin(), size.getTop() - 42);
+                cb.stroke();
+                drawText(cb, fonts.baseFont, 8, ZK_MUTED, size.getRight() - document.rightMargin(), 24, Element.ALIGN_RIGHT, "第 " + page + " 页");
+            }
+            drawText(cb, fonts.baseFont, 8, ZK_MUTED, document.left(), 24, Element.ALIGN_LEFT, AI_DISCLAIMER);
+        }
+    }
+
+    private boolean isCurrentPdf(byte[] pdf) {
+        PdfReader reader = null;
+        try {
+            reader = new PdfReader(pdf);
+            return PDF_TEMPLATE_CREATOR.equals(reader.getInfo().get("Creator"));
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (reader != null) {
+                reader.close();
+            }
         }
     }
 

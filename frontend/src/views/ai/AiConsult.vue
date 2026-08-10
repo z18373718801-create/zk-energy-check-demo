@@ -108,6 +108,7 @@
           />
           <el-button type="primary" :icon="Promotion" :loading="loading" @click="send">发送</el-button>
         </div>
+        <div class="ai-disclaimer" role="note">内容由AI生成，请仔细甄别</div>
       </section>
     </div>
   </div>
@@ -705,6 +706,14 @@ onMounted(async () => {
 
 .input-bar .el-button {
   height: 88px;
+}
+
+.ai-disclaimer {
+  padding: 0 18px 12px;
+  color: #8a97aa;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
 }
 
 @media (max-width: 1100px) {
