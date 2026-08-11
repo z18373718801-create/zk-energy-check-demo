@@ -1,7 +1,7 @@
 {
   "name": "energy-check",
   "version": "0.1.0",
-  "description": "振坤AI能效体检系统初版原型",
+  "description": "振坤AI能效体检与智能诊断咨询系统初版原型",
   "type": "module",
   "private": true,
   "scripts": {

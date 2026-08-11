@@ -14,8 +14,8 @@
   <groupId>com.zkenergy</groupId>
   <artifactId>zk-energy-check-backend</artifactId>
   <version>0.1.0</version>
-  <name>振坤AI能效体检系统后端</name>
-  <description>振坤AI能效体检系统后端服务</description>
+  <name>振坤AI能效体检与智能诊断咨询系统后端</name>
+  <description>振坤AI能效体检与智能诊断咨询系统后端服务</description>
 
   <properties>
     <java.version>11</java.version>

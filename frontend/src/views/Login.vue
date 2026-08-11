@@ -2,7 +2,7 @@
   <div class="login-page">
     <section class="hero">
       <div class="hero-logo">能效</div>
-      <h1>振坤AI能效体检系统</h1>
+      <h1>振坤AI能效体检与智能诊断咨询系统</h1>
       <p>建档、导数、分析、诊断、画像、报告、项目建议的一体化业务平台</p>
     </section>
     <section class="login-card">

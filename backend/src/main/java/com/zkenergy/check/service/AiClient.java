@@ -46,6 +46,8 @@ public class AiClient {
         this.apiKey = StringUtils.hasText(apiKey) ? apiKey : deepSeekApiKey;
         this.model = StringUtils.hasText(model) ? model : deepSeekModel;
         this.maxContextLength = maxContextLength;
+        log.info("AI client config enabled={} chatUrl={} model={} apiKeyPresent={}",
+                this.enabled, this.chatUrl, this.model, StringUtils.hasText(this.apiKey));
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5000);
         factory.setReadTimeout(30000);
@@ -105,16 +107,16 @@ public class AiClient {
 
     private void validateConfig() {
         if (!enabled) {
-            throw new AiServiceException(HttpStatus.SERVICE_UNAVAILABLE, "AI 功能未启用或未配置");
+            throw new AiServiceException(HttpStatus.SERVICE_UNAVAILABLE, "AI_ENABLED is false");
         }
         if (!StringUtils.hasText(chatUrl)) {
-            throw new AiServiceException(HttpStatus.SERVICE_UNAVAILABLE, "AI 功能未启用或未配置");
+            throw new AiServiceException(HttpStatus.SERVICE_UNAVAILABLE, "AI_CHAT_URL is not configured");
         }
         if (!StringUtils.hasText(apiKey)) {
-            throw new AiServiceException(HttpStatus.SERVICE_UNAVAILABLE, "AI 功能未启用或未配置");
+            throw new AiServiceException(HttpStatus.SERVICE_UNAVAILABLE, "AI_API_KEY is not configured");
         }
         if (!StringUtils.hasText(model)) {
-            throw new AiServiceException(HttpStatus.SERVICE_UNAVAILABLE, "AI 功能未启用或未配置");
+            throw new AiServiceException(HttpStatus.SERVICE_UNAVAILABLE, "AI_MODEL is not configured");
         }
     }
 

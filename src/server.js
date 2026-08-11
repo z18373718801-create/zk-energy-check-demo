@@ -256,5 +256,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`振坤AI能效体检系统已启动：http://${host}:${port}`);
+  console.log(`振坤AI能效体检与智能诊断咨询系统已启动：http://${host}:${port}`);
 });

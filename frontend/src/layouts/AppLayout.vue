@@ -6,7 +6,7 @@
           <el-icon><Lightning /></el-icon>
         </div>
         <div>
-          <strong>振坤AI能效体检系统</strong>
+          <strong>振坤AI能效体检与智能诊断咨询系统</strong>
         </div>
       </div>
       <el-scrollbar>

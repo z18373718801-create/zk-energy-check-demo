@@ -65,19 +65,25 @@ public class AiConsultService {
     private final JdbcTemplate jdbcTemplate;
     private final ReportService reportService;
     private final AiClient aiClient;
+    private final AiSafetyService aiSafetyService;
+    private final SensitiveContentService sensitiveContentService;
 
-    public AiConsultService(JdbcTemplate jdbcTemplate, ReportService reportService, AiClient aiClient) {
+    public AiConsultService(JdbcTemplate jdbcTemplate, ReportService reportService, AiClient aiClient,
+                            AiSafetyService aiSafetyService, SensitiveContentService sensitiveContentService) {
         this.jdbcTemplate = jdbcTemplate;
         this.reportService = reportService;
         this.aiClient = aiClient;
+        this.aiSafetyService = aiSafetyService;
+        this.sensitiveContentService = sensitiveContentService;
     }
 
     public List<Map<String, Object>> sessions(String username) {
         ensureTables();
+        Long userId = aiSafetyService.userId(username);
         List<Map<String, Object>> sessions = jdbcTemplate.queryForList(
                 "SELECT id, title, created_at, updated_at FROM ai_chat_session " +
-                        "WHERE username = ? AND deleted = 0 ORDER BY updated_at DESC, id DESC LIMIT 50",
-                username).stream().map(this::sessionMap).collect(Collectors.toList());
+                        "WHERE (user_id = ? OR (user_id IS NULL AND username = ?)) AND deleted = 0 ORDER BY updated_at DESC, id DESC LIMIT 50",
+                userId, username).stream().map(this::sessionMap).collect(Collectors.toList());
         for (Map<String, Object> session : sessions) {
             session.put("messages", messages(number(session.get("id"))));
         }
@@ -88,14 +94,15 @@ public class AiConsultService {
         ensureTables();
         jdbcTemplate.update("INSERT INTO ai_chat_session (username, title) VALUES (?, '新会话')", username);
         Long id = jdbcTemplate.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+        if (id != null) jdbcTemplate.update("UPDATE ai_chat_session SET user_id = ? WHERE id = ?", aiSafetyService.userId(username), id);
         return session(id == null ? 0L : id, username);
     }
 
     public void deleteSession(String username, long sessionId) {
         ensureTables();
         jdbcTemplate.update("UPDATE ai_chat_message SET deleted = 1 WHERE session_id = ?", sessionId);
-        jdbcTemplate.update("UPDATE ai_chat_session SET deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND username = ?",
-                sessionId, username);
+        jdbcTemplate.update("UPDATE ai_chat_session SET deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND (user_id = ? OR (user_id IS NULL AND username = ?))",
+                sessionId, aiSafetyService.userId(username), username);
     }
 
     public Map<String, Object> consult(String username, Map<String, Object> body) {
@@ -104,10 +111,48 @@ public class AiConsultService {
         String question = questionFrom(body);
         String domain = body == null ? "" : value(body.get("domain"));
         long sessionId = resolveSession(username, body == null ? null : body.get("sessionId"));
+        Long userId = aiSafetyService.userId(username);
+        SensitiveContentService.ScanResult inputScan = sensitiveContentService.scan(question, "USER_INPUT");
+        if (!"PASSED".equals(inputScan.getStatus())) {
+            String finalStatus = "REJECTED".equals(inputScan.getStatus()) ? "REJECTED" : "PENDING";
+            String humanStatus = "REJECTED".equals(inputScan.getStatus()) ? "NOT_REQUIRED" : "PENDING";
+            aiSafetyService.recordAudit(userId, sessionId, null, null, "USER_INPUT", question, null, inputScan,
+                    inputScan.getStatus(), humanStatus, finalStatus);
+            throw new SensitiveContentException(
+                    "REJECTED".equals(inputScan.getStatus()) ? "SENSITIVE_CONTENT" : "CONTENT_REVIEW_REQUIRED",
+                    inputScan.getStatus(), inputScan.getCategories(), "内容包含敏感信息，暂不能继续 AI 咨询");
+        }
         String history = conversationHistoryPrompt(sessionId);
-        Map<String, Object> result = consultWithReportAndSql(question, domain, history, started);
         long userMessageId = insertMessage(sessionId, "user", question, null);
+        Map<String, Object> result;
+        try {
+            result = consultWithReportAndSql(question, domain, history, started);
+        } catch (RuntimeException ex) {
+            // The input already passed the machine safety check. Preserve that
+            // audit result even when the downstream AI provider is unavailable.
+            aiSafetyService.recordAudit(userId, sessionId, userMessageId, null, "USER_INPUT", null, null, inputScan,
+                    "PASSED", "NOT_REQUIRED", "PASSED");
+            throw ex;
+        }
+        String answer = String.valueOf(result.get("answer"));
+        SensitiveContentService.ScanResult outputScan = sensitiveContentService.scan(answer, "AI_OUTPUT");
+        if (!"PASSED".equals(outputScan.getStatus())) {
+            String finalStatus = "REJECTED".equals(outputScan.getStatus()) ? "REJECTED" : "PENDING";
+            String humanStatus = "REJECTED".equals(outputScan.getStatus()) ? "NOT_REQUIRED" : "PENDING";
+            aiSafetyService.recordAudit(userId, sessionId, userMessageId, null, "AI_OUTPUT", null, answer, outputScan,
+                    outputScan.getStatus(), humanStatus, finalStatus);
+            throw new SensitiveContentException(
+                    "REJECTED".equals(outputScan.getStatus()) ? "AI_OUTPUT_BLOCKED" : "AI_OUTPUT_REVIEW_REQUIRED",
+                    outputScan.getStatus(), outputScan.getCategories(), "AI 生成内容未通过安全审核，原文未展示");
+        }
         long assistantMessageId = insertMessage(sessionId, "assistant", String.valueOf(result.get("answer")), result);
+        // Keep separate machine-audit records for the user input and generated output.
+        // They are intentionally written independently so a blocked/reviewed request
+        // remains auditable even when the AI call fails or a later step is rejected.
+        aiSafetyService.recordAudit(userId, sessionId, userMessageId, null, "USER_INPUT", null, null, inputScan,
+                "PASSED", "NOT_REQUIRED", "PASSED");
+        aiSafetyService.recordAudit(userId, sessionId, userMessageId, assistantMessageId, "AI_OUTPUT", null, null, outputScan,
+                "PASSED", "NOT_REQUIRED", "PASSED");
         String title = title(question);
         jdbcTemplate.update("UPDATE ai_chat_session SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND username = ?",
                 title, sessionId, username);
@@ -182,6 +227,7 @@ public class AiConsultService {
     private void ensureTables() {
         jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS ai_chat_session (" +
                 "id BIGINT PRIMARY KEY AUTO_INCREMENT," +
+                "user_id BIGINT NULL," +
                 "username VARCHAR(80) NOT NULL," +
                 "title VARCHAR(200) NOT NULL DEFAULT '新会话'," +
                 "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP," +
@@ -204,9 +250,8 @@ public class AiConsultService {
 
     private Map<String, Object> session(long id, String username) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT id, title, created_at, updated_at FROM ai_chat_session WHERE id = ? AND username = ? AND deleted = 0",
-                id,
-                username);
+                "SELECT id, title, created_at, updated_at FROM ai_chat_session WHERE id = ? AND (user_id = ? OR (user_id IS NULL AND username = ?)) AND deleted = 0",
+                id, aiSafetyService.userId(username), username);
         if (rows.isEmpty()) return Map.of();
         Map<String, Object> session = sessionMap(rows.get(0));
         session.put("messages", messages(id));
@@ -250,9 +295,10 @@ public class AiConsultService {
         long id = number(value);
         if (id > 0) {
             Integer count = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM ai_chat_session WHERE id = ? AND username = ? AND deleted = 0",
+                    "SELECT COUNT(*) FROM ai_chat_session WHERE id = ? AND (user_id = ? OR (user_id IS NULL AND username = ?)) AND deleted = 0",
                     Integer.class,
                     id,
+                    aiSafetyService.userId(username),
                     username);
             if (count != null && count > 0) return id;
         }

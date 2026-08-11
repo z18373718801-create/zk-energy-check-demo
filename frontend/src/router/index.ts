@@ -2,6 +2,18 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 
 export const menuRoutes: RouteRecordRaw[] = [
+  {
+    path: '/ai-management',
+    name: 'AiManagement',
+    redirect: '/ai-management/logs',
+    meta: { title: 'AI 管理', icon: 'ChatDotRound' },
+    children: [
+      { path: 'logs', name: 'AiAuditLogs', component: () => import('@/views/ai/AiManagement.vue'), meta: { title: '问答日志' } },
+      { path: 'review', name: 'AiContentReview', component: () => import('@/views/ai/AiManagement.vue'), meta: { title: '内容审核' } },
+      { path: 'sensitive-rules', name: 'AiSensitiveRules', component: () => import('@/views/ai/AiManagement.vue'), meta: { title: '敏感信息管理' } },
+      { path: 'feedback', name: 'AiFeedback', component: () => import('@/views/ai/AiManagement.vue'), meta: { title: '用户反馈' } }
+    ]
+  },
   { path: '/dashboard', name: 'Dashboard', component: () => import('@/views/Dashboard.vue'), meta: { title: '首页', icon: 'DataBoard' } },
   { path: '/ai-consult', name: 'AiConsult', component: () => import('@/views/ai/AiConsult.vue'), meta: { title: 'AI咨询', icon: 'ChatDotRound' } },
   {

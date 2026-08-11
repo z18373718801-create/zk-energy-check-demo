@@ -407,7 +407,7 @@ async function renderReports() {
     <div class="toolbar"><button class="primary" onclick="window.print()">导出PDF/打印</button>${badge(`${state.data.reports.length} 份报告`)}</div>
     <article class="report">
       <section class="report-cover">
-        <p class="eyebrow">振坤AI能效体检系统</p>
+        <p class="eyebrow">振坤AI能效体检与智能诊断咨询系统</p>
         <h2>${report.title}</h2>
         <p>客户名称：${report.customerName}</p>
         <p>报告日期：${report.createdAt}</p>

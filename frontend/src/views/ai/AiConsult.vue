@@ -91,6 +91,10 @@
                   />
                 </div>
               </template>
+              <div v-if="message.role === 'assistant' && !message.loading && !message.typing && message.result" class="feedback-actions">
+                <el-button size="small" text :type="message.feedbackType === 'HELPFUL' ? 'success' : 'default'" @click="submitFeedback(message, 'HELPFUL')">👍 有帮助</el-button>
+                <el-button size="small" text :type="message.feedbackType === 'NOT_HELPFUL' ? 'danger' : 'default'" @click="submitFeedback(message, 'NOT_HELPFUL')">👎 没帮助</el-button>
+              </div>
             </div>
           </div>
         </el-scrollbar>
@@ -111,6 +115,29 @@
         <div class="ai-disclaimer" role="note">内容由AI生成，请仔细甄别</div>
       </section>
     </div>
+    <el-dialog v-model="agreementVisible" title="用户协议与隐私政策" width="620px" :close-on-click-modal="false" :close-on-press-escape="false">
+      <div class="agreement-copy">
+        <p>AI 内容仅供参考，AI 可能出现错误。</p>
+        <p>用户输入会提交至 AI 服务用于生成回答，问答内容可能被系统记录，并经过规则自动审核和人工复核。</p>
+        <p>请勿提交登录密码、API Key、银行卡密码、验证码等高敏感认证信息。</p>
+        <p class="agreement-note">本协议文本为项目通用演示版本，正式上线前须由运营方进行法律与合规审核。</p>
+      </div>
+      <el-checkbox v-model="agreementChecked">我已阅读并同意《用户协议》和《隐私政策》</el-checkbox>
+      <template #footer>
+        <el-button @click="agreementVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!agreementChecked" :loading="agreementLoading" @click="acceptAgreement">同意并继续</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="sensitiveVisible" title="内容安全提示" width="440px">
+      <el-alert type="warning" :closable="false" title="内容包含敏感信息，请修改后重新提交" />
+      <div v-if="sensitiveCategories.length" class="sensitive-categories">
+        <span>敏感类别：</span>
+        <el-tag v-for="category in sensitiveCategories" :key="category" type="warning">{{ category }}</el-tag>
+      </div>
+      <template #footer>
+        <el-button type="primary" @click="sensitiveVisible = false">返回修改</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -149,6 +176,7 @@ type Message = {
   typing?: boolean
   tablePage?: number
   result?: AiResult
+  feedbackType?: string
 }
 
 type Session = {
@@ -161,6 +189,11 @@ type Session = {
 const TABLE_PAGE_SIZE = 10
 const question = ref('')
 const loading = ref(false)
+const agreementVisible = ref(false)
+const agreementChecked = ref(false)
+const agreementLoading = ref(false)
+const sensitiveVisible = ref(false)
+const sensitiveCategories = ref<string[]>([])
 const sessions = ref<Session[]>([])
 const activeSessionId = ref<string | number>('')
 const messages = ref<Message[]>([])
@@ -296,6 +329,7 @@ const scrollBottom = async () => {
 const send = async () => {
   const text = question.value.trim()
   if (!text || loading.value) return
+  if (!(await ensureAgreement())) return
   const session = await ensureSession()
   question.value = ''
   const assistantId = nowId()
@@ -316,6 +350,19 @@ const send = async () => {
     await scrollBottom()
   } catch (error: any) {
     const message = error?.message || 'AI咨询暂时不可用，请稍后重试。'
+    if (error?.code === 'SENSITIVE_CONTENT' || error?.code === 'CONTENT_REVIEW_REQUIRED') {
+      question.value = text
+      sensitiveCategories.value = error?.payload?.categories || []
+      sensitiveVisible.value = true
+      messages.value = messages.value.filter((item) => item.id !== assistantId && item.content !== text)
+      return
+    }
+    if (error?.code === 'AI_OUTPUT_BLOCKED' || error?.code === 'AI_OUTPUT_REVIEW_REQUIRED') {
+      const index = messages.value.findIndex((item) => item.id === assistantId)
+      if (index >= 0) messages.value[index] = { id: assistantId, role: 'assistant', content: error?.message || 'AI 输出未通过安全审核，原文未展示', loading: false }
+      ElMessage.warning(error?.message || 'AI 输出未通过安全审核，原文未展示')
+      return
+    }
     const errorMessage: Message = {
       id: assistantId,
       role: 'assistant',
@@ -336,6 +383,52 @@ const send = async () => {
 const askSuggestion = (text: string) => {
   question.value = text
   send()
+}
+
+const ensureAgreement = async () => {
+  try {
+    const status = (await api.getAiAgreementStatus()) as { accepted?: boolean }
+    if (status.accepted) return true
+    agreementChecked.value = false
+    agreementVisible.value = true
+    return false
+  } catch (error: any) {
+    agreementVisible.value = true
+    return false
+  }
+}
+
+const acceptAgreement = async () => {
+  if (!agreementChecked.value) return
+  agreementLoading.value = true
+  try {
+    await api.acceptAiAgreement()
+    agreementVisible.value = false
+    ElMessage.success('协议已确认')
+  } catch (error: any) {
+    ElMessage.error(error?.message || '协议确认失败')
+  } finally {
+    agreementLoading.value = false
+  }
+}
+
+const submitFeedback = async (message: Message, type: string) => {
+  const session = currentSession()
+  if (!session) return
+  let content = ''
+  if (type === 'NOT_HELPFUL') {
+    try {
+      const result = await ElMessageBox.prompt('可选填写反馈意见', '回答反馈', { inputPlaceholder: '例如：建议与设备实际情况不符' })
+      content = result.value || ''
+    } catch { return }
+  }
+  try {
+    await api.submitAiFeedback(message.id, { sessionId: session.id, feedbackType: type, feedbackContent: content })
+    message.feedbackType = type
+    ElMessage.success('反馈已保存')
+  } catch (error: any) {
+    ElMessage.error(error?.message || '反馈提交失败')
+  }
 }
 
 const resetCurrent = () => {
@@ -534,6 +627,29 @@ onMounted(async () => {
   background: #f5f8fc;
   color: #21304a;
   white-space: normal;
+}
+
+.feedback-actions {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #e7edf5;
+}
+
+.agreement-copy {
+  color: #52657f;
+  line-height: 1.7;
+}
+
+.agreement-note {
+  color: #a66b00;
+}
+
+.sensitive-categories {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
 }
 
 .message-block.user .bubble {

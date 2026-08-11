@@ -230,7 +230,9 @@ const authHeaders = (): Record<string, string> => {
 }
 
 const clearSessionOnUnauthorized = (status: number) => {
-  if (status !== 401 && status !== 403) return
+  // A 403 means the session is valid but the role lacks this permission.
+  // Keep the user signed in so the UI can show an access-denied message.
+  if (status !== 401) return
   ;['zk_user_name', 'zk_user_role', 'zk_user_token', 'zk_user_menus', 'zk_user_permissions'].forEach((key) => {
     localStorage.removeItem(key)
   })
@@ -257,13 +259,18 @@ const request = async <T = any>(path: string, options: ApiRequestOptions = {}) =
       clearSessionOnUnauthorized(response.status)
       const text = await response.text().catch(() => '')
       let message = text || `HTTP ${response.status}`
+      let payload: any = undefined
       try {
-        const body = JSON.parse(text)
-        message = body?.message || message
+        payload = JSON.parse(text)
+        message = payload?.message || message
       } catch {
         // Keep the original response text when it is not JSON.
       }
-      throw new Error(message)
+      const error: any = new Error(message)
+      error.status = response.status
+      error.payload = payload
+      error.code = payload?.code
+      throw error
     }
     if (response.status === 204) return null as T
     const text = await response.text()
@@ -360,8 +367,22 @@ export const api = {
   getAiSessions: () => request('/ai/sessions'),
   createAiSession: () => request('/ai/sessions', { method: 'POST' }),
   deleteAiSession: (id: string | number) => request(`/ai/sessions/${id}`, { method: 'DELETE' }),
+  getAiAgreementStatus: () => request('/ai/agreement/status'),
+  acceptAiAgreement: () => request('/ai/agreement/accept', { method: 'POST' }),
   consultAi: (payload: { question: string; domain?: string; sessionId?: string | number }) =>
     request('/ai/consult', { method: 'POST', body: JSON.stringify(payload), skipGlobalLoading: true }),
+  submitAiFeedback: (messageId: string | number, payload: { sessionId: string | number; feedbackType: string; feedbackContent?: string }) =>
+    request(`/ai/messages/${messageId}/feedback`, { method: 'POST', body: JSON.stringify(payload) }),
+  getAiAdminLogs: (params: Record<string, any> = {}) => request(`/admin/ai/logs${queryString(params)}`),
+  getAiAdminAudit: (id: string | number) => request(`/admin/ai/audits/${id}`),
+  reviewAiAdminAudit: (id: string | number, payload: { reviewResult: string; comment?: string }) =>
+    request(`/admin/ai/audits/${id}/review`, { method: 'POST', body: JSON.stringify(payload) }),
+  getSensitiveRules: (params: Record<string, any> = {}) => request(`/admin/ai/sensitive-rules${queryString(params)}`),
+  createSensitiveRule: (payload: Record<string, any>) => request('/admin/ai/sensitive-rules', { method: 'POST', body: JSON.stringify(payload) }),
+  updateSensitiveRule: (id: string | number, payload: Record<string, any>) => request(`/admin/ai/sensitive-rules/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteSensitiveRule: (id: string | number) => request(`/admin/ai/sensitive-rules/${id}`, { method: 'DELETE' }),
+  setSensitiveRuleEnabled: (id: string | number, enabled: boolean) => request(`/admin/ai/sensitive-rules/${id}/enabled`, { method: 'POST', body: JSON.stringify({ enabled }) }),
+  getAiAdminFeedback: (params: Record<string, any> = {}) => request(`/admin/ai/feedback${queryString(params)}`),
   getCustomers: () => request('/customers'),
   getCustomerDetail: (id: number) => request(`/customers/${id}/detail`),
   getResourceSummary: (resource: string) => request(`/${resource}/summary`),

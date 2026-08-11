@@ -45,7 +45,7 @@ import java.util.stream.Collectors;
 @Service
 public class ReportService {
     private static final String AI_DISCLAIMER = "内容由AI生成，请仔细甄别";
-    private static final String PDF_TEMPLATE_CREATOR = "振坤AI能效体检系统 PDF v2";
+    private static final String PDF_TEMPLATE_CREATOR = "振坤AI能效体检与智能诊断咨询系统 PDF v2";
     private static final Color ZK_BLUE = new Color(30, 111, 215);
     private static final Color ZK_DARK = new Color(23, 50, 95);
     private static final Color ZK_LIGHT = new Color(238, 246, 255);
@@ -665,7 +665,7 @@ public class ReportService {
         coverInfoRow(cb, fonts, "诊断对象", "enterprise".equals(data.objectType) ? "企业" : objectTypeText(data), y - 42);
         coverInfoRow(cb, fonts, "统计周期", data.startDate + " 至 " + data.endDate, y - 84);
         coverInfoRow(cb, fonts, "生成日期", dateOnly(data.generatedDate), y - 126);
-        coverInfoRow(cb, fonts, "编制系统", "振坤AI能效体检系统", y - 168);
+        coverInfoRow(cb, fonts, "编制系统", "振坤AI能效体检与智能诊断咨询系统", y - 168);
         drawText(cb, fonts.baseFont, 9, ZK_MUTED, page.getWidth() / 2, 72, Element.ALIGN_CENTER,
                 "本报告由系统基于对象档案、能耗数据、质量检查和诊断规则自动生成，可用于体检复核与节能改造沟通。");
     }
