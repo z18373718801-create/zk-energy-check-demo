@@ -59,6 +59,12 @@ export const useUserStore = defineStore('user', {
       if (this.role === '系统管理员') return true
       const paths = this.menuPaths
       if (!paths.length) return true
+      // AI management is displayed under 系统设置 in the new navigation,
+      // while existing sessions still carry the V22 /ai-management paths.
+      if (path.startsWith('/settings/ai-management')) {
+        const legacyPath = path.replace('/settings/ai-management', '/ai-management')
+        return paths.includes('/settings/ai-management') || paths.includes('/ai-management') || paths.includes(path) || paths.some((item) => item === legacyPath || item.startsWith(`${legacyPath}/`))
+      }
       if (path.startsWith('/basic/customers/')) return paths.includes('/basic/customers')
       if (path.startsWith('/data-analysis/alerts')) return paths.includes('/data-analysis/alerts') || paths.includes('/profile-analysis/alerts')
       if (path.startsWith('/report-analysis/results')) return paths.includes('/report-analysis/tasks')

@@ -12,7 +12,7 @@
       <el-scrollbar>
         <el-menu router :default-active="$route.path" background-color="transparent" text-color="#c9d8ef" active-text-color="#ffffff">
           <template v-for="route in visibleMenuRoutes" :key="route.path">
-            <el-sub-menu v-if="route.children?.length" :index="route.path">
+            <el-sub-menu v-if="route.children?.length && !route.meta?.hideChildren" :index="route.path">
               <template #title>
                 <el-icon><component :is="route.meta?.icon" /></el-icon>
                 <span>{{ route.meta?.title }}</span>

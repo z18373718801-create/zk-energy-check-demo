@@ -2,18 +2,6 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 
 export const menuRoutes: RouteRecordRaw[] = [
-  {
-    path: '/ai-management',
-    name: 'AiManagement',
-    redirect: '/ai-management/logs',
-    meta: { title: 'AI 管理', icon: 'ChatDotRound' },
-    children: [
-      { path: 'logs', name: 'AiAuditLogs', component: () => import('@/views/ai/AiManagement.vue'), meta: { title: '问答日志' } },
-      { path: 'review', name: 'AiContentReview', component: () => import('@/views/ai/AiManagement.vue'), meta: { title: '内容审核' } },
-      { path: 'sensitive-rules', name: 'AiSensitiveRules', component: () => import('@/views/ai/AiManagement.vue'), meta: { title: '敏感信息管理' } },
-      { path: 'feedback', name: 'AiFeedback', component: () => import('@/views/ai/AiManagement.vue'), meta: { title: '用户反馈' } }
-    ]
-  },
   { path: '/dashboard', name: 'Dashboard', component: () => import('@/views/Dashboard.vue'), meta: { title: '首页', icon: 'DataBoard' } },
   { path: '/ai-consult', name: 'AiConsult', component: () => import('@/views/ai/AiConsult.vue'), meta: { title: 'AI咨询', icon: 'ChatDotRound' } },
   {
@@ -63,7 +51,19 @@ export const menuRoutes: RouteRecordRaw[] = [
       { path: 'accounts', name: 'AccountPermissions', component: () => import('@/views/settings/AccountPermissions.vue'), meta: { title: '账号权限' } },
       { path: 'dictionary', name: 'Dictionary', component: () => import('@/views/settings/Dictionary.vue'), meta: { title: '数据字典' } },
       { path: 'rules', name: 'Rules', component: () => import('@/views/settings/Rules.vue'), meta: { title: '诊断规则设置' } },
-      { path: 'carbon', name: 'CarbonFactors', component: () => import('@/views/settings/CarbonFactors.vue'), meta: { title: '碳排因子设置' } }
+      { path: 'carbon', name: 'CarbonFactors', component: () => import('@/views/settings/CarbonFactors.vue'), meta: { title: '碳排因子设置' } },
+      {
+        path: 'ai-management',
+        name: 'AiManagement',
+        redirect: '/settings/ai-management/logs',
+        meta: { title: 'AI 管理', icon: 'ChatDotRound', hideChildren: true },
+        children: [
+          { path: 'logs', name: 'AiAuditLogs', component: () => import('@/views/ai/AiManagement.vue'), meta: { title: '问答日志' } },
+          { path: 'review', name: 'AiContentReview', component: () => import('@/views/ai/AiManagement.vue'), meta: { title: '内容审核' } },
+          { path: 'sensitive-rules', name: 'AiSensitiveRules', component: () => import('@/views/ai/AiManagement.vue'), meta: { title: '敏感信息管理' } },
+          { path: 'feedback', name: 'AiFeedback', component: () => import('@/views/ai/AiManagement.vue'), meta: { title: '用户反馈' } }
+        ]
+      }
     ]
   }
 ]
@@ -102,7 +102,12 @@ const legacyRoutes: RouteRecordRaw[] = [
   { path: '/suggestions/list', redirect: '/report-analysis/suggestions' },
   { path: '/suggestions/conversion', redirect: '/report-analysis/suggestions' },
   { path: '/settings/users', redirect: '/settings/accounts' },
-  { path: '/settings/roles', redirect: '/settings/accounts' }
+  { path: '/settings/roles', redirect: '/settings/accounts' },
+  { path: '/ai-management', redirect: '/settings/ai-management/logs' },
+  { path: '/ai-management/logs', redirect: '/settings/ai-management/logs' },
+  { path: '/ai-management/review', redirect: '/settings/ai-management/review' },
+  { path: '/ai-management/sensitive-rules', redirect: '/settings/ai-management/sensitive-rules' },
+  { path: '/ai-management/feedback', redirect: '/settings/ai-management/feedback' }
 ]
 
 const routes: RouteRecordRaw[] = [

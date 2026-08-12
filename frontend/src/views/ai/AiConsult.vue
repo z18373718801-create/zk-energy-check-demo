@@ -166,6 +166,8 @@ type AiResult = {
   limited: boolean
   elapsedMs: number
   sources?: ReportSource[]
+  userMessageId?: string | number
+  assistantMessageId?: string | number
 }
 
 type Message = {
@@ -238,6 +240,8 @@ const typeAssistantMessage = async (assistantId: string | number, answer: string
   const index = messages.value.findIndex((item) => item.id === assistantId)
   if (index < 0) return
   messages.value[index] = {
+    // Keep the temporary id while typing; replace it after the animation with
+    // the persisted assistant message id returned by the backend.
     id: assistantId,
     role: 'assistant',
     content: '',
@@ -255,6 +259,7 @@ const typeAssistantMessage = async (assistantId: string | number, answer: string
   }
   const current = messages.value.find((item) => item.id === assistantId)
   if (current) {
+    current.id = result.assistantMessageId || assistantId
     current.content = text
     current.typing = false
     current.result = { ...result, columns: result.columns || [], rows: result.rows || [], sources: result.sources || [] }
