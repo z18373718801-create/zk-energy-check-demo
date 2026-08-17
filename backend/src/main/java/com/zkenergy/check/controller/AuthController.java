@@ -2,10 +2,13 @@ package com.zkenergy.check.controller;
 
 import com.zkenergy.check.service.MapService;
 import com.zkenergy.check.service.PermissionService;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -46,6 +49,15 @@ public class AuthController {
             int status = message.contains("已存在") ? 409 : 400;
             return ResponseEntity.status(status).body(Map.of("message", message));
         }
+    }
+
+    @GetMapping("/me")
+    public ResponseEntity<?> currentUser(@RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
+        String username = permissionService.usernameFromToken(authorization);
+        if (!StringUtils.hasText(username)) {
+            return ResponseEntity.status(401).body(Map.of("message", "登录状态已失效"));
+        }
+        return ResponseEntity.ok(permissionService.userPayload(username));
     }
 
     private String text(Object value) {

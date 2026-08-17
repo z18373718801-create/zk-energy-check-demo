@@ -46,16 +46,18 @@ public class SettingsController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "密码不能为空");
         }
         String realName = text(body.getOrDefault("realName", username));
+        Long customerId = customerId(body.get("customerId"));
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement(
-                    "INSERT INTO sys_user (username, password_hash, real_name, phone, email, status_code) VALUES (?, ?, ?, ?, ?, 'enabled')",
+                    "INSERT INTO sys_user (username, password_hash, real_name, phone, email, customer_id, status_code) VALUES (?, ?, ?, ?, ?, ?, 'enabled')",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, username);
             ps.setString(2, password);
             ps.setString(3, realName);
             ps.setString(4, text(body.get("phone")));
             ps.setString(5, text(body.get("email")));
+            if (customerId == null) ps.setNull(6, java.sql.Types.BIGINT); else ps.setLong(6, customerId);
             return ps;
         }, keyHolder);
         Long userId = keyHolder.getKey() == null ? 0L : keyHolder.getKey().longValue();
@@ -66,11 +68,13 @@ public class SettingsController {
 
     @PutMapping("/users/{id}")
     public Map<String, Object> updateUser(@PathVariable long id, @RequestBody Map<String, Object> body) {
+        Long customerId = customerId(body.get("customerId"));
         jdbcTemplate.update(
-                "UPDATE sys_user SET real_name = ?, phone = ?, email = ?, status_code = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted = 0",
+                "UPDATE sys_user SET real_name = ?, phone = ?, email = ?, customer_id = ?, status_code = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted = 0",
                 text(body.getOrDefault("realName", body.get("name"))),
                 text(body.get("phone")),
                 text(body.get("email")),
+                customerId,
                 "停用".equals(text(body.get("status"))) ? "disabled" : "enabled",
                 id);
         if (body.containsKey("role")) {
@@ -78,6 +82,20 @@ public class SettingsController {
             bindRole(id, normalizeRole(text(body.get("role"))));
         }
         return Map.of("id", id, "status", "已更新");
+    }
+
+    private Long customerId(Object value) {
+        String text = text(value);
+        if (!StringUtils.hasText(text)) return null;
+        long id;
+        try {
+            id = Long.parseLong(text);
+        } catch (NumberFormatException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "绑定公司无效");
+        }
+        Integer count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customer WHERE id = ? AND deleted = 0", Integer.class, id);
+        if (count == null || count == 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "绑定公司不存在或已删除");
+        return id;
     }
 
     @DeleteMapping("/users/{id}")

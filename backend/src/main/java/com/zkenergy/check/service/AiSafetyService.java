@@ -66,28 +66,26 @@ public class AiSafetyService {
         jdbcTemplate.update("INSERT INTO ai_content_review_history (audit_id, review_type, reviewer_user_id, before_status, after_status, comment) VALUES (?, ?, ?, ?, ?, ?)", auditId, reviewType, reviewerId, before, after, comment);
     }
 
-    public List<Map<String, Object>> audits(int page, int pageSize, String status, String username, String contentType) {
+    public List<Map<String, Object>> audits(int page, int pageSize, String status, String username, String contentType,
+                                            String keyword, String startDate, String endDate) {
         int safePage = Math.max(1, page), safeSize = Math.min(100, Math.max(1, pageSize));
-        StringBuilder sql = new StringBuilder("SELECT a.id, a.user_id, u.username, a.session_id, a.user_message_id, a.assistant_message_id, a.content_type, CASE WHEN a.content_type = 'AI_OUTPUT' THEN COALESCE(NULLIF(a.content_summary, ''), LEFT(am.content, 200), LEFT(um.content, 200)) ELSE COALESCE(NULLIF(a.content_summary, ''), LEFT(um.content, 200), LEFT(am.content, 200)) END AS content_summary, a.matched_categories, a.machine_review_status, a.human_review_status, a.final_review_status, a.created_at, a.updated_at FROM ai_content_audit a JOIN sys_user u ON u.id = a.user_id LEFT JOIN ai_chat_message um ON um.id = a.user_message_id LEFT JOIN ai_chat_message am ON am.id = a.assistant_message_id WHERE 1 = 1");
+        StringBuilder sql = new StringBuilder("SELECT a.id, a.user_id, u.username, a.session_id, a.user_message_id, a.assistant_message_id, a.content_type, LEFT(COALESCE(NULLIF(a.input_content, ''), um.content, ''), 500) AS user_input, LEFT(COALESCE(NULLIF(a.output_content, ''), am.content, ''), 500) AS ai_output, CASE WHEN a.content_type = 'AI_OUTPUT' THEN COALESCE(NULLIF(a.content_summary, ''), LEFT(am.content, 200), LEFT(um.content, 200)) ELSE COALESCE(NULLIF(a.content_summary, ''), LEFT(um.content, 200), LEFT(am.content, 200)) END AS content_summary, a.matched_categories, a.machine_review_status, a.human_review_status, a.final_review_status, a.created_at, a.updated_at FROM ai_content_audit a JOIN sys_user u ON u.id = a.user_id LEFT JOIN ai_chat_message um ON um.id = a.user_message_id LEFT JOIN ai_chat_message am ON am.id = a.assistant_message_id WHERE 1 = 1");
         List<Object> args = new ArrayList<>();
-        if (StringUtils.hasText(status)) {
-            if ("NEEDS_HUMAN_REVIEW".equalsIgnoreCase(status)) {
-                sql.append(" AND a.machine_review_status = ? AND a.final_review_status = 'PENDING'");
-                args.add(status);
-            } else {
-                sql.append(" AND (a.machine_review_status = ? OR a.final_review_status = ? OR a.human_review_status = ?)");
-                args.add(status); args.add(status); args.add(status);
-            }
-        }
-        if (StringUtils.hasText(username)) { sql.append(" AND u.username LIKE ?"); args.add("%" + username.trim() + "%"); }
-        if (StringUtils.hasText(contentType)) { sql.append(" AND a.content_type = ?"); args.add(contentType); }
+        appendAuditFilters(sql, args, status, username, contentType, keyword, startDate, endDate);
         sql.append(" ORDER BY a.id DESC LIMIT ? OFFSET ?"); args.add(safeSize); args.add((safePage - 1) * safeSize);
         return jdbcTemplate.queryForList(sql.toString(), args.toArray()).stream().map(this::camelize).collect(Collectors.toList());
     }
 
-    public long auditCount(String status, String username, String contentType) {
-        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM ai_content_audit a JOIN sys_user u ON u.id = a.user_id WHERE 1 = 1");
+    public long auditCount(String status, String username, String contentType, String keyword, String startDate, String endDate) {
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM ai_content_audit a JOIN sys_user u ON u.id = a.user_id LEFT JOIN ai_chat_message um ON um.id = a.user_message_id LEFT JOIN ai_chat_message am ON am.id = a.assistant_message_id WHERE 1 = 1");
         List<Object> args = new ArrayList<>();
+        appendAuditFilters(sql, args, status, username, contentType, keyword, startDate, endDate);
+        Long count = jdbcTemplate.queryForObject(sql.toString(), Long.class, args.toArray());
+        return count == null ? 0L : count;
+    }
+
+    private void appendAuditFilters(StringBuilder sql, List<Object> args, String status, String username,
+                                    String contentType, String keyword, String startDate, String endDate) {
         if (StringUtils.hasText(status)) {
             if ("NEEDS_HUMAN_REVIEW".equalsIgnoreCase(status)) {
                 sql.append(" AND a.machine_review_status = ? AND a.final_review_status = 'PENDING'");
@@ -99,8 +97,13 @@ public class AiSafetyService {
         }
         if (StringUtils.hasText(username)) { sql.append(" AND u.username LIKE ?"); args.add("%" + username.trim() + "%"); }
         if (StringUtils.hasText(contentType)) { sql.append(" AND a.content_type = ?"); args.add(contentType); }
-        Long count = jdbcTemplate.queryForObject(sql.toString(), Long.class, args.toArray());
-        return count == null ? 0L : count;
+        if (StringUtils.hasText(keyword)) {
+            sql.append(" AND (u.username LIKE ? OR COALESCE(NULLIF(a.input_content, ''), um.content, '') LIKE ? OR COALESCE(NULLIF(a.output_content, ''), am.content, '') LIKE ?)");
+            String like = "%" + keyword.trim() + "%";
+            args.add(like); args.add(like); args.add(like);
+        }
+        if (StringUtils.hasText(startDate)) { sql.append(" AND a.created_at >= ?"); args.add(startDate.trim() + " 00:00:00"); }
+        if (StringUtils.hasText(endDate)) { sql.append(" AND a.created_at < DATE_ADD(?, INTERVAL 1 DAY)"); args.add(endDate.trim() + " 00:00:00"); }
     }
 
     public Map<String, Object> auditDetail(long id) {

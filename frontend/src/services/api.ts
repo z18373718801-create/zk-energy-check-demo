@@ -357,6 +357,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ username, password })
     }),
+  getCurrentUser: () => request('/auth/me'),
   register: (payload: Record<string, any>) =>
     request('/auth/register', {
       method: 'POST',
@@ -378,6 +379,7 @@ export const api = {
   reviewAiAdminAudit: (id: string | number, payload: { reviewResult: string; comment?: string }) =>
     request(`/admin/ai/audits/${id}/review`, { method: 'POST', body: JSON.stringify(payload) }),
   getSensitiveRules: (params: Record<string, any> = {}) => request(`/admin/ai/sensitive-rules${queryString(params)}`),
+  getSensitiveLexiconStatus: () => request('/admin/ai/sensitive-lexicon/status'),
   createSensitiveRule: (payload: Record<string, any>) => request('/admin/ai/sensitive-rules', { method: 'POST', body: JSON.stringify(payload) }),
   updateSensitiveRule: (id: string | number, payload: Record<string, any>) => request(`/admin/ai/sensitive-rules/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteSensitiveRule: (id: string | number) => request(`/admin/ai/sensitive-rules/${id}`, { method: 'DELETE' }),

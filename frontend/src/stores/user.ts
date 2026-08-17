@@ -3,7 +3,10 @@ import { api } from '@/services/api'
 
 type UserPayload = {
   name: string
+  realName?: string
   role: string
+  customerId?: string | number | null
+  companyName?: string | null
   token?: string
   menus?: Record<string, any>[]
   permissions?: string[]
@@ -29,7 +32,7 @@ const collectPaths = (menus: Record<string, any>[] = [], result: string[] = []) 
 const readToken = () => {
   const token = localStorage.getItem('zk_user_token') || ''
   if (!token || token.startsWith('session-token-')) return token
-  ;['zk_user_name', 'zk_user_role', 'zk_user_token', 'zk_user_menus', 'zk_user_permissions'].forEach((key) => {
+  ;['zk_user_name', 'zk_user_real_name', 'zk_user_role', 'zk_user_customer_id', 'zk_user_company_name', 'zk_user_token', 'zk_user_menus', 'zk_user_permissions'].forEach((key) => {
     localStorage.removeItem(key)
   })
   return ''
@@ -40,7 +43,10 @@ const initialToken = readToken()
 export const useUserStore = defineStore('user', {
   state: () => ({
     name: initialToken ? localStorage.getItem('zk_user_name') || '' : '',
+    realName: initialToken ? localStorage.getItem('zk_user_real_name') || '' : '',
     role: initialToken ? localStorage.getItem('zk_user_role') || '' : '',
+    customerId: initialToken ? localStorage.getItem('zk_user_customer_id') || '' : '',
+    companyName: initialToken ? localStorage.getItem('zk_user_company_name') || '' : '',
     token: initialToken,
     menus: initialToken ? readJson<Record<string, any>[]>('zk_user_menus', []) : [],
     permissions: initialToken ? readJson<string[]>('zk_user_permissions', []) : []
@@ -72,12 +78,18 @@ export const useUserStore = defineStore('user', {
     },
     saveSession(user: UserPayload) {
       this.name = user.name
+      this.realName = user.realName || ''
       this.role = user.role
+      this.customerId = user.customerId == null ? '' : String(user.customerId)
+      this.companyName = user.companyName || ''
       this.token = user.token || ''
       this.menus = user.menus || []
       this.permissions = user.permissions || collectPaths(this.menus)
       localStorage.setItem('zk_user_name', this.name)
+      localStorage.setItem('zk_user_real_name', this.realName)
       localStorage.setItem('zk_user_role', this.role)
+      localStorage.setItem('zk_user_customer_id', this.customerId)
+      localStorage.setItem('zk_user_company_name', this.companyName)
       localStorage.setItem('zk_user_token', this.token)
       localStorage.setItem('zk_user_menus', JSON.stringify(this.menus))
       localStorage.setItem('zk_user_permissions', JSON.stringify(this.permissions))
@@ -90,14 +102,25 @@ export const useUserStore = defineStore('user', {
       const user = await api.register(payload)
       this.saveSession(user as UserPayload)
     },
+    async refreshProfile() {
+      if (!this.token) return
+      const user = await api.getCurrentUser()
+      this.saveSession(user as UserPayload)
+    },
     logout() {
       this.name = ''
+      this.realName = ''
       this.role = ''
+      this.customerId = ''
+      this.companyName = ''
       this.token = ''
       this.menus = []
       this.permissions = []
       localStorage.removeItem('zk_user_name')
+      localStorage.removeItem('zk_user_real_name')
       localStorage.removeItem('zk_user_role')
+      localStorage.removeItem('zk_user_customer_id')
+      localStorage.removeItem('zk_user_company_name')
       localStorage.removeItem('zk_user_token')
       localStorage.removeItem('zk_user_menus')
       localStorage.removeItem('zk_user_permissions')

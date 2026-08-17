@@ -20,6 +20,14 @@
             <el-form-item>
               <el-checkbox v-model="remember">记住登录状态</el-checkbox>
             </el-form-item>
+            <el-form-item class="agreement-item">
+              <div class="agreement-line">
+                <el-checkbox v-model="loginAgreement">我已阅读并同意</el-checkbox>
+                <el-link type="primary" :href="legalDocumentUrl" target="_blank">《用户服务协议》</el-link>
+                <span>和</span>
+                <el-link type="primary" :href="legalDocumentUrl" target="_blank">《隐私政策》</el-link>
+              </div>
+            </el-form-item>
             <el-button type="primary" size="large" class="login-button" :loading="loading" @click="submit">登录系统</el-button>
           </el-form>
         </el-tab-pane>
@@ -50,6 +58,14 @@
             <el-form-item>
               <el-input v-model="registerForm.email" size="large" placeholder="邮箱" />
             </el-form-item>
+            <el-form-item class="agreement-item">
+              <div class="agreement-line">
+                <el-checkbox v-model="registerAgreement">我已阅读并同意</el-checkbox>
+                <el-link type="primary" :href="legalDocumentUrl" target="_blank">《用户服务协议》</el-link>
+                <span>和</span>
+                <el-link type="primary" :href="legalDocumentUrl" target="_blank">《隐私政策》</el-link>
+              </div>
+            </el-form-item>
             <el-button type="primary" size="large" class="login-button" :loading="registering" @click="submitRegister">注册并进入系统</el-button>
           </el-form>
         </el-tab-pane>
@@ -68,8 +84,11 @@ const activeTab = ref('login')
 const username = ref('')
 const password = ref('')
 const remember = ref(true)
+const loginAgreement = ref(false)
+const registerAgreement = ref(false)
 const loading = ref(false)
 const registering = ref(false)
+const legalDocumentUrl = encodeURI('/documents/振坤AI能效体检与智能诊断咨询系统用户协议及隐私政策.docx')
 const registerForm = ref({
   realName: '',
   username: '',
@@ -83,6 +102,10 @@ const router = useRouter()
 const user = useUserStore()
 
 const submit = async () => {
+  if (!loginAgreement.value) {
+    ElMessage.warning('请先阅读并同意《用户服务协议》和《隐私政策》')
+    return
+  }
   try {
     loading.value = true
     await user.login(username.value, password.value)
@@ -95,6 +118,10 @@ const submit = async () => {
 }
 
 const submitRegister = async () => {
+  if (!registerAgreement.value) {
+    ElMessage.warning('请先阅读并同意《用户服务协议》和《隐私政策》')
+    return
+  }
   if (!registerForm.value.username.trim()) {
     ElMessage.warning('请填写用户名')
     return
@@ -192,6 +219,23 @@ h1 {
 
 .login-button {
   width: 100%;
+}
+
+.agreement-item {
+  margin-bottom: 18px;
+}
+
+.agreement-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 2px;
+  color: var(--zk-muted);
+  line-height: 22px;
+}
+
+.agreement-line :deep(.el-checkbox) {
+  margin-right: 2px;
 }
 
 @media (max-width: 900px) {

@@ -19,9 +19,11 @@ public class SensitiveContentService {
     private static final int MAX_PATTERN_LENGTH = 500;
     private static final int MAX_SCAN_LENGTH = 12000;
     private final JdbcTemplate jdbcTemplate;
+    private final BundledSensitiveLexicon bundledLexicon;
 
-    public SensitiveContentService(JdbcTemplate jdbcTemplate) {
+    public SensitiveContentService(JdbcTemplate jdbcTemplate, BundledSensitiveLexicon bundledLexicon) {
         this.jdbcTemplate = jdbcTemplate;
+        this.bundledLexicon = bundledLexicon;
     }
 
     public ScanResult scan(String content, String contentType) {
@@ -36,19 +38,27 @@ public class SensitiveContentService {
         List<Long> ruleIds = new ArrayList<>();
         String strongestAction = "";
         String strongestSeverity = "";
+        BundledSensitiveLexicon.MatchResult lexiconMatch = bundledLexicon.scan(text);
+        categories.addAll(lexiconMatch.getCategories());
+        int matchedRuleCount = lexiconMatch.getMatchCount();
+        if (matchedRuleCount > 0) {
+            strongestAction = "BLOCK";
+            strongestSeverity = "HIGH";
+        }
         for (Map<String, Object> rule : rules) {
             String pattern = value(rule.get("keyword_pattern"));
             String matchType = value(rule.get("match_type")).toUpperCase(Locale.ROOT);
             if (!matches(text, pattern, matchType)) continue;
             ruleIds.add(number(rule.get("id")));
+            matchedRuleCount++;
             categories.add(value(rule.get("category")));
             String action = value(rule.get("action")).toUpperCase(Locale.ROOT);
             String severity = value(rule.get("severity")).toUpperCase(Locale.ROOT);
             if (rankAction(action) > rankAction(strongestAction)) strongestAction = action;
             if (rankSeverity(severity) > rankSeverity(strongestSeverity)) strongestSeverity = severity;
         }
-        String status = ruleIds.isEmpty() ? "PASSED" : actionStatus(strongestAction);
-        String result = ruleIds.isEmpty() ? "安全规则未命中" : "命中 " + ruleIds.size() + " 条安全规则（" + contentType + "）";
+        String status = matchedRuleCount == 0 ? "PASSED" : actionStatus(strongestAction);
+        String result = matchedRuleCount == 0 ? "安全规则未命中" : "命中 " + matchedRuleCount + " 条安全规则（" + contentType + "）";
         return new ScanResult(status, result, ruleIds, new ArrayList<>(categories), strongestSeverity, strongestAction);
     }
 
@@ -81,18 +91,35 @@ public class SensitiveContentService {
         int safeSize = Math.min(100, Math.max(1, pageSize));
         StringBuilder sql = new StringBuilder("SELECT id, keyword_pattern, match_type, category, severity, action, enabled, description, created_at, updated_at FROM sensitive_rule WHERE deleted = 0");
         List<Object> args = new ArrayList<>();
-        if (StringUtils.hasText(keyword)) { sql.append(" AND keyword_pattern LIKE ?"); args.add("%" + keyword.trim() + "%"); }
-        if (StringUtils.hasText(category)) { sql.append(" AND category = ?"); args.add(category.trim()); }
-        if (StringUtils.hasText(severity)) { sql.append(" AND severity = ?"); args.add(severity.trim()); }
-        if (StringUtils.hasText(enabled)) { sql.append(" AND enabled = ?"); args.add(Integer.parseInt(enabled)); }
+        appendRuleFilters(sql, args, keyword, category, severity, enabled);
         sql.append(" ORDER BY id DESC LIMIT ? OFFSET ?");
         args.add(safeSize); args.add((safePage - 1) * safeSize);
         return jdbcTemplate.queryForList(sql.toString(), args.toArray()).stream().map(this::camelize).collect(Collectors.toList());
     }
 
-    public long ruleCount() {
-        Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sensitive_rule WHERE deleted = 0", Long.class);
+    public long ruleCount(String keyword, String category, String severity, String enabled) {
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM sensitive_rule WHERE deleted = 0");
+        List<Object> args = new ArrayList<>();
+        appendRuleFilters(sql, args, keyword, category, severity, enabled);
+        Long count = jdbcTemplate.queryForObject(sql.toString(), Long.class, args.toArray());
         return count == null ? 0L : count;
+    }
+
+    public Map<String, Object> lexiconStatus() {
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("enabled", bundledLexicon.getTermCount() > 0);
+        result.put("termCount", bundledLexicon.getTermCount());
+        result.put("source", "konsheng/Sensitive-lexicon Vocabulary");
+        result.put("revision", "d967c30b053fa40b06c5a0dddf0be493f2dfae46");
+        result.put("minimumTermLength", "分类词库 2，聚合词库 3");
+        return result;
+    }
+
+    private void appendRuleFilters(StringBuilder sql, List<Object> args, String keyword, String category, String severity, String enabled) {
+        if (StringUtils.hasText(keyword)) { sql.append(" AND (keyword_pattern LIKE ? OR description LIKE ?)"); String like = "%" + keyword.trim() + "%"; args.add(like); args.add(like); }
+        if (StringUtils.hasText(category)) { sql.append(" AND category = ?"); args.add(category.trim()); }
+        if (StringUtils.hasText(severity)) { sql.append(" AND severity = ?"); args.add(severity.trim()); }
+        if (StringUtils.hasText(enabled)) { sql.append(" AND enabled = ?"); args.add(Integer.parseInt(enabled)); }
     }
 
     public Map<String, Object> createRule(Map<String, Object> body, Long operatorId) {

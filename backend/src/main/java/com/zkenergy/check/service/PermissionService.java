@@ -22,7 +22,8 @@ public class PermissionService {
     public Map<String, Object> userPayload(String username) {
         Map<String, Object> result = new LinkedHashMap<>();
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT u.username, u.real_name, r.name AS role_name FROM sys_user u " +
+                "SELECT u.username, u.real_name, u.customer_id, c.name AS company_name, r.name AS role_name FROM sys_user u " +
+                        "LEFT JOIN customer c ON c.id = u.customer_id AND c.deleted = 0 " +
                         "LEFT JOIN sys_user_role ur ON ur.user_id = u.id AND ur.deleted = 0 " +
                         "LEFT JOIN sys_role r ON r.id = ur.role_id AND r.deleted = 0 " +
                         "WHERE u.username = ? AND u.deleted = 0 LIMIT 1", username);
@@ -31,6 +32,8 @@ public class PermissionService {
         String role = String.valueOf(row.get("role_name"));
         result.put("name", row.get("username"));
         result.put("realName", row.get("real_name"));
+        result.put("customerId", row.get("customer_id"));
+        result.put("companyName", row.get("company_name"));
         result.put("role", row.get("role_name"));
         result.put("token", TOKEN_PREFIX + row.get("username"));
         result.put("menus", menusForRole(role));

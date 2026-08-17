@@ -154,6 +154,7 @@ const props = withDefaults(
     filterInTable?: boolean
     viewMode?: 'dialog' | 'emit'
     editMode?: 'dialog' | 'emit'
+    createMode?: 'dialog' | 'emit'
   }>(),
   {
     overviewTitle: '模块概览',
@@ -164,12 +165,14 @@ const props = withDefaults(
     resource: '',
     filterInTable: false,
     viewMode: 'dialog',
-    editMode: 'dialog'
+    editMode: 'dialog',
+    createMode: 'dialog'
   }
 )
 
 const emit = defineEmits<{
   refresh: []
+  create: []
   view: [row: Record<string, any>]
   edit: [row: Record<string, any>]
   saved: [row: Record<string, any>, mode: 'create' | 'edit']
@@ -211,6 +214,10 @@ const syncForm = (row: Record<string, any> = {}) => {
 }
 
 const openCreate = () => {
+  if (props.createMode === 'emit') {
+    emit('create')
+    return
+  }
   activeRow.value = undefined
   dialogMode.value = 'create'
   syncForm()

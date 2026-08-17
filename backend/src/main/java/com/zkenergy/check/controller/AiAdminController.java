@@ -40,9 +40,12 @@ public class AiAdminController {
                                     @RequestParam(defaultValue = "20") int pageSize,
                                     @RequestParam(required = false) String status,
                                     @RequestParam(required = false) String username,
-                                    @RequestParam(required = false) String contentType) {
+                                    @RequestParam(required = false) String contentType,
+                                    @RequestParam(required = false) String keyword,
+                                    @RequestParam(required = false) String startDate,
+                                    @RequestParam(required = false) String endDate) {
         require(authorization, "ai:audit:view");
-        return page(aiSafetyService.audits(page, pageSize, status, username, contentType), aiSafetyService.auditCount(status, username, contentType), page, pageSize);
+        return page(aiSafetyService.audits(page, pageSize, status, username, contentType, keyword, startDate, endDate), aiSafetyService.auditCount(status, username, contentType, keyword, startDate, endDate), page, pageSize);
     }
 
     @GetMapping("/audits")
@@ -51,7 +54,7 @@ public class AiAdminController {
                                       @RequestParam(defaultValue = "20") int pageSize,
                                       @RequestParam(required = false) String status) {
         require(authorization, "ai:audit:view");
-        return page(aiSafetyService.audits(page, pageSize, status, null, null), aiSafetyService.auditCount(status, null, null), page, pageSize);
+        return page(aiSafetyService.audits(page, pageSize, status, null, null, null, null, null), aiSafetyService.auditCount(status, null, null, null, null, null), page, pageSize);
     }
 
     @GetMapping("/audits/{id}")
@@ -77,7 +80,13 @@ public class AiAdminController {
                                      @RequestParam(required = false) String severity,
                                      @RequestParam(required = false) String enabled) {
         require(authorization, "ai:sensitive:view");
-        return page(sensitiveContentService.rules(page, pageSize, keyword, category, severity, enabled), sensitiveContentService.ruleCount(), page, pageSize);
+        return page(sensitiveContentService.rules(page, pageSize, keyword, category, severity, enabled), sensitiveContentService.ruleCount(keyword, category, severity, enabled), page, pageSize);
+    }
+
+    @GetMapping("/sensitive-lexicon/status")
+    public Map<String, Object> lexiconStatus(@RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
+        require(authorization, "ai:sensitive:view");
+        return sensitiveContentService.lexiconStatus();
     }
 
     @PostMapping("/sensitive-rules")

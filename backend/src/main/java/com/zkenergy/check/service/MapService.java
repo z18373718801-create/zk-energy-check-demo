@@ -573,10 +573,10 @@ public class MapService {
 
     private List<Map<String, Object>> users() {
         return camelizeRows(jdbcTemplate.queryForList(
-                "SELECT u.id, u.username AS name, u.real_name, COALESCE(r.name, '未分配') AS role, u.phone, u.email, " +
+                "SELECT u.id, u.username AS name, u.real_name, COALESCE(r.name, '未分配') AS role, u.phone, u.email, u.customer_id, COALESCE(c.name, '未绑定企业') AS company_name, " +
                         "CASE u.status_code WHEN 'enabled' THEN '启用' WHEN 'disabled' THEN '停用' ELSE u.status_code END AS status, " +
                         "DATE_FORMAT(u.last_login_at, '%Y-%m-%d %H:%i') AS last_login " +
-                        "FROM sys_user u LEFT JOIN sys_user_role ur ON ur.user_id = u.id AND ur.deleted = 0 " +
+                        "FROM sys_user u LEFT JOIN customer c ON c.id = u.customer_id AND c.deleted = 0 LEFT JOIN sys_user_role ur ON ur.user_id = u.id AND ur.deleted = 0 " +
                         "LEFT JOIN sys_role r ON r.id = ur.role_id AND r.deleted = 0 WHERE u.deleted = 0 ORDER BY u.id"));
     }
 

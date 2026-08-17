@@ -45,17 +45,33 @@
             <el-button text circle :icon="Bell" />
           </el-badge>
           <el-button text circle :icon="QuestionFilled" />
-          <el-avatar :size="38" class="engineer-avatar">工</el-avatar>
-          <span class="welcome">欢迎您，{{ user.name }}</span>
-          <el-dropdown>
-            <el-button type="primary" size="small">
-              {{ user.role }}<el-icon class="el-icon--right"><ArrowDown /></el-icon>
-            </el-button>
+          <el-dropdown trigger="click" placement="bottom-end" popper-class="account-dropdown-popper">
+            <button class="account-trigger" type="button">
+              <el-avatar :size="38" class="engineer-avatar">{{ accountInitial }}</el-avatar>
+              <span class="account-trigger-copy">
+                <strong>{{ user.name }}</strong>
+                <small>{{ user.companyName || '未绑定企业' }}</small>
+              </span>
+              <el-icon><ArrowDown /></el-icon>
+            </button>
             <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item>个人中心</el-dropdown-item>
+              <div class="account-card">
+                <div class="account-card-head">
+                  <el-avatar :size="46" class="engineer-avatar">{{ accountInitial }}</el-avatar>
+                  <div>
+                    <strong>{{ user.realName || user.name }}</strong>
+                    <div class="account-id">账号：{{ user.name }}</div>
+                  </div>
+                </div>
+                <div class="account-company">
+                  <span>绑定公司</span>
+                  <strong>{{ user.companyName || '未绑定企业' }}</strong>
+                </div>
+                <el-dropdown-menu>
+                <el-dropdown-item disabled>{{ user.role }}</el-dropdown-item>
                 <el-dropdown-item divided @click="logout">退出登录</el-dropdown-item>
               </el-dropdown-menu>
+              </div>
             </template>
           </el-dropdown>
         </div>
@@ -97,6 +113,7 @@ const apiPendingCount = ref(0)
 let routeLoadingTimer: number | undefined
 
 const pageBusy = computed(() => routeLoading.value || apiPendingCount.value > 0)
+const accountInitial = computed(() => (user.realName || user.name || '用').slice(0, 1))
 
 const startRouteLoading = () => {
   routeLoading.value = true
@@ -115,6 +132,7 @@ watch(() => route.fullPath, startRouteLoading)
 
 onMounted(() => {
   window.addEventListener('zk-api-loading', handleApiLoading)
+  user.refreshProfile().catch(() => undefined)
 })
 
 onBeforeUnmount(() => {
@@ -232,16 +250,39 @@ const logout = () => {
   width: 360px;
 }
 
-.welcome {
-  color: #33445f;
-  font-size: 13px;
-}
-
 .engineer-avatar {
   background: linear-gradient(135deg, #cde6ff, #0b64d8);
   color: #fff;
   font-weight: 700;
 }
+
+.account-trigger {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 210px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  color: #21324c;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.account-trigger:hover { background: #f3f7fc; }
+.account-trigger-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.account-trigger-copy strong, .account-trigger-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-trigger-copy strong { font-size: 14px; }
+.account-trigger-copy small { color: #7b8ba2; font-size: 12px; }
+.account-card { width: 330px; padding: 8px 0 0; }
+.account-card-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; }
+.account-card-head strong { color: #17233d; font-size: 16px; }
+.account-id { margin-top: 5px; color: #7b8ba2; font-size: 13px; }
+.account-company { display: grid; gap: 6px; padding: 13px 18px; border-top: 1px solid #edf1f6; border-bottom: 1px solid #edf1f6; }
+.account-company span { color: #8492a6; font-size: 12px; }
+.account-company strong { color: #21324c; font-size: 14px; word-break: break-word; }
+.account-card :deep(.el-dropdown-menu) { min-width: 100%; }
 
 .main {
   position: relative;
